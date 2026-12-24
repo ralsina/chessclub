@@ -16,9 +16,9 @@ module Chessclub
     Chessclub: a chess board with your games on it.
 
     Usage:
-      chessclub --demo [--pieces=<set>] [--depth=<plies>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--print-config]
-      chessclub <pgn> [--pieces=<set>] [--depth=<plies>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--print-config]
-      chessclub [--user=<name>] [--source=<site>] [--pieces=<set>] [--depth=<plies>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--print-config]
+      chessclub --demo [--pieces=<set>] [--depth=<plies>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--no-coach] [--print-config]
+      chessclub <pgn> [--pieces=<set>] [--depth=<plies>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--no-coach] [--print-config]
+      chessclub [--user=<name>] [--source=<site>] [--pieces=<set>] [--depth=<plies>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--no-coach] [--print-config]
       chessclub --list-pieces
       chessclub [--print-config]
       chessclub -h | --help
@@ -35,6 +35,8 @@ module Chessclub
                        is truer and slower (a 45-move game takes about 6
                        seconds at 12 and 15 at 14). 0 turns the engine off
                        [default: 12].
+      --no-coach    Run without the coach, even when configured: no
+                    endpoint is asked and the readiness gate skips it.
       --llm-provider=<p>  Which kind of coach to ask: openai, an
                           OpenAI-compatible chat API (needs --llm-base-url
                           and --llm-model), or jimmy, chatjimmy.ai's free
@@ -211,6 +213,7 @@ module Chessclub
     end
 
     coach = coach_config_of(options)
+    coach = nil if options.bool?("--no-coach")
 
     pieces = PieceSet.open(options.string?("--pieces") || PieceSet::BUNDLED)
     depth = int_setting(options, "--depth")
