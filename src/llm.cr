@@ -323,14 +323,25 @@ module Chessclub
 
     def self.of(game : Game, verdicts : Hash(Int32, Verdict), judgements : Hash(Int32, Judgement),
                 ply : Int32, comments : Hash(Int32, String) = {} of Int32 => String,
-                user : String? = nil) : String
+                user : String? = nil, what_if : String? = nil) : String
       String.build do |io|
         io << "#{game.white} vs #{game.black}, result #{game.result.empty? ? "unfinished" : game.result}.\n"
         io << player_line(game, user) if user && !user.empty?
         io << "The opening: #{game.opening_label}.\n" if game.opening_label
         io << "Evaluations are from white's point of view.\n"
         io << "The game so far: #{numbered_moves(game)}\n" unless game.moves.empty?
+        io << what_if if what_if
+        io << position_block(game, verdicts, judgements, ply, comments)
+      end
+    end
 
+    # What the player is looking at on the board: the moves so far, the
+    # move played there, what the engine thought of it, and the lines it
+    # preferred.
+    private def self.position_block(game : Game, verdicts : Hash(Int32, Verdict),
+                                    judgements : Hash(Int32, Judgement), ply : Int32,
+                                    comments : Hash(Int32, String)) : String
+      String.build do |io|
         position = Position.new(game.start_fen)
         (ply - 1).times do |index|
           if played = game.move_at(index + 1)
@@ -489,6 +500,25 @@ module Chessclub
           io << "The engine did not judge this game (no engine, or depth 0).\n"
         end
       end
+    end
+
+    # The engine's rated moves for any position, in SAN, each with how
+    # the engine expects the line to run on — so the coach can explain
+    # the tactical consequences, and can only suggest moves that exist.
+    # Scores stay in white's view, as everywhere in the context.
+    def self.moves_line(position : Position, lines : Array(Line)) : String
+      named = lines.compact_map do |line|
+        candidate = position.from_uci(line.move)
+        next unless candidate
+
+        detail = line.score.to_s
+        continuation = continuation_of(position, line)
+        detail += ", then #{continuation}" unless continuation.empty?
+        "#{San.of(position, candidate)} (#{detail})"
+      end
+      return "" if named.empty?
+
+      "The engine's top moves here — suggest only these: #{named.join(", ")}.\n"
     end
 
     # The engine's rated moves for the position, in SAN, each with how

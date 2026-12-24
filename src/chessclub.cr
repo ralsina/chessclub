@@ -472,6 +472,13 @@ module Chessclub
     # The opening, when the headers are silent and the explorer knows.
     @openings : Openings::Lookup
     @opening_label : String? = nil
+    # The what-if line: a game cloned at the ply where the player went
+    # off the script, their tried moves on it, and the engine's word on
+    # the position they reached. Its engine is its own, closed on exit.
+    @branch : Game? = nil
+    @branch_at : Int32 = 0
+    @branch_engine : Engine? = nil
+    @branch_eval : Evaluation? = nil
     @engine : Engine? = nil
     @analyst : Analyst? = nil
     @judgements : Hash(Int32, Judgement) = {} of Int32 => Judgement
@@ -519,7 +526,7 @@ module Chessclub
       @chat_buffer = Bytes.new(1024)
       start_analysis(depth) if depth > 0
       if coach
-        @coach = Coach.new(coach) { CoachContext.of(@game, (@analyst.try(&.verdicts) || {} of Int32 => Verdict), @judgements, @game.ply, @coach_comments, @user.empty? ? nil : @user) }
+        @coach = Coach.new(coach) { CoachContext.of(@game, (@analyst.try(&.verdicts) || {} of Int32 => Verdict), @judgements, @game.ply, @coach_comments, @user.empty? ? nil : @user, what_if_text) }
       else
         @coach_note = "no endpoint configured"
         @ready = true
@@ -528,11 +535,12 @@ module Chessclub
       open_the_conversation if @analyst.nil?
     end
 
-    # Stops the engine, for when the game is left.
+    # Stops the engines, for when the game is left.
     def close : Nil
       @analyst = nil
       @engine.try(&.close)
       @engine = nil
+      end_what_if
     end
 
     private def start_analysis(depth : Int32) : Nil
@@ -550,6 +558,7 @@ module Chessclub
       @layout = Layout.of(viewport.x.to_i, viewport.y.to_i)
       poll_analysis(screen)
       poll_coach(screen)
+      poll_branch(screen)
       unless @ready
         draw_blocked(screen)
         return :stay
@@ -575,7 +584,7 @@ module Chessclub
         end
         @shown_ply = @game.ply
       end
-      @eval_bar.show(verdict.try &.score)
+      @eval_bar.show(@branch_eval.try(&.score) || verdict.try &.score)
 
       screen.column(pad: 0, gap: 0) do
         back = draw_header(screen)
@@ -618,12 +627,16 @@ module Chessclub
       if clicked
         click(clicked)
       elsif screen.key_pressed?(LibCui::Key::Left)
+        end_what_if
         @game.back
       elsif screen.key_pressed?(LibCui::Key::Right)
+        end_what_if
         @game.forward
       elsif screen.key_pressed?(LibCui::Key::Home)
+        end_what_if
         @game.to_start
       elsif screen.key_pressed?(LibCui::Key::KeyEnd)
+        end_what_if
         @game.to_end
       end
     end
@@ -799,6 +812,74 @@ module Chessclub
       @analyst.try &.verdicts[@game.ply]?
     end
 
+    # Whatever board the player is on: the what-if line's game when one
+    # is open, the game itself otherwise.
+    private def active_position : Position
+      (@branch || @game).position
+    end
+
+    # Begins — or continues — a what-if line with a move the player made
+    # on the board. The real game is never touched; the line is a game
+    # of its own, cloned from the position where the wandering started.
+    private def begin_what_if(move : Move) : Nil
+      unless branch = @branch
+        @branch_at = @game.ply
+        branch = Game.new(start_fen: @game.position.fen)
+        @branch = branch
+      end
+      branch.play(move)
+      start_branch_eval
+    end
+
+    # Back to the script: the what-if line is dropped whole.
+    private def end_what_if : Nil
+      @branch_engine.try(&.close)
+      @branch_engine = nil
+      @branch = nil
+      @branch_eval = nil
+      @selected = nil
+    end
+
+    # Asks the what-if line's own engine about the position reached.
+    # A second stockfish: the game's analyst is busy walking the game.
+    private def start_branch_eval : Nil
+      @branch_eval = nil
+      branch = @branch || return
+      if @depth.zero?
+        @branch_engine.try(&.close)
+        @branch_engine = nil
+        return
+      end
+
+      engine = @branch_engine
+      unless engine
+        begin
+          engine = Engine.new
+        rescue ex : Engine::Error
+          @engine_note = ex.message
+          return
+        end
+        @branch_engine = engine
+      end
+      engine.evaluate(branch.position.fen, @depth)
+    end
+
+    # Takes in the what-if evaluation when it has arrived. Frames keep
+    # being asked for while the engine thinks: in an idle window its
+    # answer would otherwise wait for the player's next click.
+    private def poll_branch(screen : Cui::Frame) : Nil
+      return unless @branch
+      return if @branch_eval
+      return unless engine = @branch_engine
+
+      if evaluation = engine.poll
+        @branch_eval = evaluation
+        screen.request_frames
+      else
+        screen.request_frames
+      end
+    end
+
     # The move the game just landed on is shown as its piece gliding in
     # from where it came — stepping or jumping alike. Without it, a
     # capture from a far corner (a queen that sat on h8 all game, say)
@@ -820,15 +901,24 @@ module Chessclub
     end
 
     private def draw_board(screen : Cui::Frame) : Square?
-      board = Board.new(@game.position.fen)
+      position = active_position
+      board = Board.new(position.fen)
       board.piece_set = @pieces
       board.flight = @flight
-      board.last_move = @game.last_move.try { |move| {move.from, move.to} }
+      board.last_move = (@branch || @game).last_move.try { |move| {move.from, move.to} }
       board.arrow_texture = @hint_texture
       board.arrow_key = @hint_key
       if from = @selected
         board.selected = from
-        board.marks = @game.position.legal_moves.select { |move| move.from == from }.map(&.to)
+        board.marks = position.legal_moves.select { |move| move.from == from }.map(&.to)
+      elsif @branch && (evaluation = @branch_eval)
+        # On a what-if line, the arrow points at the engine's best from
+        # the position reached.
+        if line = evaluation.lines.first?
+          if best = position.from_uci(line.move)
+            board.hint = {best.from, best.to}
+          end
+        end
       elsif better = @judgements[@game.ply]?.try &.better?
         # The engine's move is marked on the board, until something is selected.
         board.hint = {better.from, better.to}
@@ -844,13 +934,11 @@ module Chessclub
     # one of its moves, it plays it, but only at the end of the game: a
     # game being reviewed is stepped through, not changed.
     private def click(square : Square) : Nil
-      position = @game.position
+      position = active_position
       if from = @selected
-        if position.move(from, square)
-          if @game.ply == @game.size && (move = position.move(from, square))
-            @game.play(move)
-            @selected = nil
-          end
+        if move = position.move(from, square)
+          begin_what_if(move)
+          @selected = nil
           return
         end
       end
@@ -903,11 +991,12 @@ module Chessclub
       @judgements = {} of Int32 => Judgement
       @judged = 0
       start_analysis(depth) unless depth.zero?
+      start_branch_eval if @branch
     end
 
     # The game, as numbers: the result, where it stands, who is better.
     private def draw_facts(screen : Cui::Frame) : Nil
-      score = verdict.try &.score
+      score = @branch_eval.try(&.score) || verdict.try &.score
       tone = if score.nil? || score.centipawns == 0
                LibCui::Tone::Neutral
              else
@@ -922,6 +1011,8 @@ module Chessclub
         end
       end
 
+      draw_what_if(screen)
+
       # The opening gets a line of its own: its names run long, and the
       # facts row truncates them. The explorer's answer, when the
       # headers were silent, arrives here on some later frame.
@@ -931,6 +1022,64 @@ module Chessclub
       if label = @game.opening_label || @opening_label
         screen.text(label, size: 12, nowrap: true,
           color: screen.token_color(LibCui::Token::TextSecondary))
+      end
+    end
+
+    # What the coach is told about the what-if line, when one is open:
+    # what was tried, what the game played instead, and what the engine
+    # makes of the position reached — with its top moves, so the coach
+    # can only suggest moves that exist.
+    private def what_if_text : String?
+      return unless branch = @branch
+
+      String.build do |io|
+        io << "\nThe player is exploring a what-if: from move #{@branch_at} (the game played #{@game.moves[@branch_at - 1]?}) they played instead: #{branch.moves.join(", ")}."
+        if evaluation = @branch_eval
+          io << " The engine rates the what-if position #{evaluation.score}"
+          if line = evaluation.lines.first?
+            if best = branch.position.from_uci(line.move)
+              io << ", its best move there is #{San.of(branch.position, best)}"
+            end
+          end
+          io << "."
+          io << CoachContext.moves_line(branch.position, evaluation.lines)
+        end
+      end
+    end
+
+    # The what-if line, when one is open: what the player tried, what
+    # the engine thinks of it, and the way back to the game.
+    private def draw_what_if(screen : Cui::Frame) : Nil
+      branch = @branch || return
+
+      screen.row(gap: 8, align: 1) do
+        screen.badge("what if", tone: LibCui::Tone::Warning)
+        screen.text("#{branch.moves.join(" ")} — from move #{@branch_at}",
+          size: 12, nowrap: true, color: screen.token_color(LibCui::Token::TextSecondary))
+        screen.spacer
+        end_what_if if screen.button("back to the game")
+      end
+
+      if evaluation = @branch_eval
+        score = evaluation.score
+        against = @judgements[@branch_at]?.try(&.after)
+        note = String.build do |io|
+          io << "The engine says #{score}"
+          if against
+            io << " — the game's move was #{against}"
+          end
+          if line = evaluation.lines.first?
+            if best = branch.position.from_uci(line.move)
+              io << ", its best now is #{San.of(branch.position, best)}"
+            end
+          end
+          io << "."
+        end
+        screen.text(note, size: 12, nowrap: true,
+          color: screen.token_color(LibCui::Token::TextSecondary))
+      else
+        screen.text("the engine is thinking…", size: 12, nowrap: true,
+          color: screen.token_color(LibCui::Token::TextMuted)) if @depth.positive?
       end
     end
 
@@ -992,7 +1141,10 @@ module Chessclub
                     # CUI knows a button by its text, so the move's number is put
                     # after "###": shown is what precedes it, and two moves written
                     # alike (Nf6 twice in a game) stay two buttons.
-                    @game.goto(ply) if screen.button("#{@game.moves[ply - 1]}###move-#{ply}", variant: variant)
+                    if screen.button("#{@game.moves[ply - 1]}###move-#{ply}", variant: variant)
+                      end_what_if
+                      @game.goto(ply)
+                    end
                   end
                   if clock = @game.clock_at(ply)
                     screen.text(clock_text(clock), nowrap: true, size: 11,
@@ -1060,10 +1212,19 @@ module Chessclub
 
     private def draw_navigation(screen : Cui::Frame) : Nil
       screen.row(gap: 4) do
-        @game.to_start if screen.icon_button(Cui::CUI_ICON_SKIP_BACK, "To the start")
-        @game.back if screen.icon_button(Cui::CUI_ICON_CHEVRON_LEFT, "Back a move")
-        @game.forward if screen.icon_button(Cui::CUI_ICON_CHEVRON_RIGHT, "Forward a move")
-        @game.to_end if screen.icon_button(Cui::CUI_ICON_SKIP_FORWARD, "To the end")
+        if screen.icon_button(Cui::CUI_ICON_SKIP_BACK, "To the start")
+          end_what_if
+          @game.to_start
+        elsif screen.icon_button(Cui::CUI_ICON_CHEVRON_LEFT, "Back a move")
+          end_what_if
+          @game.back
+        elsif screen.icon_button(Cui::CUI_ICON_CHEVRON_RIGHT, "Forward a move")
+          end_what_if
+          @game.forward
+        elsif screen.icon_button(Cui::CUI_ICON_SKIP_FORWARD, "To the end")
+          end_what_if
+          @game.to_end
+        end
         screen.spacer
         screen.text("step with", nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
         screen.kbd("← →")

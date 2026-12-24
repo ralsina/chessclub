@@ -375,6 +375,25 @@ module Chessclub
       text.should contain("Evaluations are from white's point of view")
     end
 
+    it "carries the what-if note into the context" do
+      game = Game.load(SCHOLARS_MATE)
+
+      text = CoachContext.of(game, {} of Int32 => Verdict, {} of Int32 => Judgement, 0,
+        what_if: "The player is exploring a what-if: from move 3 they played instead: h4.")
+      text.should contain("exploring a what-if")
+      # The position block still follows, so the coach knows both worlds.
+      text.should contain("the starting position")
+    end
+
+    it "names the engine's top moves of an arbitrary position" do
+      position = Position.new
+      lines = [Line.new("e2e4", ["e2e4", "e7e5"], Score.new(30), 12)]
+
+      text = CoachContext.moves_line(position, lines)
+      text.should contain("e4 (+0.30, then e5)")
+      text.should contain("suggest only these")
+    end
+
     it "describes the starting position" do
       game = Game.load(SCHOLARS_MATE)
 
