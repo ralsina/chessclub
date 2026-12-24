@@ -270,6 +270,26 @@ module Chessclub
       remembered.should contain("Your earlier one-line comment on this move: \"this loses the queen\"")
       text.should contain("The engine would have played instead: g6")
       text.should contain("FEN after the move:")
+      # Facts that need no chess reasoning: what the move took, what it did.
+      text.should contain("It takes a pawn.")
+      text.should contain("It is checkmate.")
+    end
+
+    it "tells the coach who the player is and on which side" do
+      game = Game.load(SCHOLARS_MATE)
+      game.headers["White"] = "erik"
+
+      text = CoachContext.of(game, {} of Int32 => Verdict, {} of Int32 => Judgement, 0, user: "erik")
+      text.should contain("The player being coached is erik, playing White")
+      text.should contain("Evaluations are from white's point of view")
+
+      game.headers["White"] = "someone"
+      game.headers["Black"] = "erik"
+      black = CoachContext.of(game, {} of Int32 => Verdict, {} of Int32 => Judgement, 0, user: "Erik")
+      black.should contain("playing Black")
+
+      spectator = CoachContext.of(game, {} of Int32 => Verdict, {} of Int32 => Judgement, 0, user: "zoe")
+      spectator.should contain("reviewing this game as a spectator")
     end
 
     it "summarizes a whole game, move by move" do
@@ -297,16 +317,27 @@ module Chessclub
       game = Game.load(SCHOLARS_MATE)
       game.goto(6)
       lines = [
-        Line.new("g7g6", ["g7g6"], Score.new(10), 12),
+        Line.new("g7g6", ["g7g6", "d2d4", "b7b5"], Score.new(10), 12),
         Line.new("g8f6", ["g8f6"], Score.new(-1490), 12),
       ]
       verdicts = {5 => Verdict.new(5, Score.new(10), nil, nil, lines)}
 
-      # The scores are shown as the mover sees them: Black here.
+      # The scores are shown as the mover sees them: Black here. The line
+      # carries how the engine expects the play to continue.
       text = CoachContext.of(game, verdicts, {} of Int32 => Judgement, 6)
       text.should contain("The engine's top moves here")
-      text.should contain("g6 (-0.10)")
+      text.should contain("g6 (-0.10, then d4, b5)")
       text.should contain("Nf6 (+14.90)")
+    end
+
+    it "hands the comments request the deterministic facts, ply by ply" do
+      game = Game.load(SCHOLARS_MATE)
+
+      text = CoachContext.comments(game, {} of Int32 => Judgement, {} of Int32 => Verdict)
+      text.should contain("1| e4 (White)")
+      text.should contain("2| e5 (Black)")
+      text.should contain("7| Qxf7# (White, takes a pawn), checkmate")
+      text.should contain("Evaluations are from white's point of view")
     end
 
     it "describes the starting position" do

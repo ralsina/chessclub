@@ -250,10 +250,23 @@ module Chessclub
   # far, the move played there, what the engine thought of it, and the
   # lines it preferred.
   module CoachContext
+    # Who the review is for, as the context says it: one of the players,
+    # or a spectator.
+    private def self.player_line(game : Game, user : String) : String
+      case user.downcase
+      when game.white.downcase then "The player being coached is #{user}, playing White.\n"
+      when game.black.downcase then "The player being coached is #{user}, playing Black.\n"
+      else                          "The player being coached is #{user}, who is reviewing this game as a spectator.\n"
+      end
+    end
+
     def self.of(game : Game, verdicts : Hash(Int32, Verdict), judgements : Hash(Int32, Judgement),
-                ply : Int32, comments : Hash(Int32, String) = {} of Int32 => String) : String
+                ply : Int32, comments : Hash(Int32, String) = {} of Int32 => String,
+                user : String? = nil) : String
       String.build do |io|
         io << "#{game.white} vs #{game.black}, result #{game.result.empty? ? "unfinished" : game.result}.\n"
+        io << player_line(game, user) if user && !user.empty?
+        io << "Evaluations are from white's point of view.\n"
         io << "The game so far: #{numbered_moves(game)}\n" unless game.moves.empty?
 
         position = Position.new(game.start_fen)
@@ -271,6 +284,7 @@ module Chessclub
           end
           io << "FEN before the move: #{position.fen}\n"
           position.play(move)
+          io << move_facts(move, position)
           io << "FEN after the move: #{position.fen}\n"
         else
           io << "\nThe player is looking at the starting position.\n"
@@ -279,11 +293,97 @@ module Chessclub
       end
     end
 
+    # The facts a move brought about, which need no chess reasoning to
+    # know: what was taken, and whether it ended the game or attacked
+    # the king. `position` is the position after the move.
+    private def self.move_facts(move : Move, after : Position) : String
+      String.build do |io|
+        io << "It takes a #{move.captured.to_s.downcase}.\n" if move.captured
+        if after.checkmate?
+          io << "It is checkmate.\n"
+        elsif after.in_check?
+          io << "It gives check.\n"
+        end
+      end
+    end
+
+    # What the coach is told when it is asked to comment on every move:
+    # one line per ply with the facts that need no chess reasoning — who
+    # moved, what was taken, checks, the evaluation after, the engine's
+    # grade, and for the moves worth regretting the line the engine
+    # wanted instead. The more of the "why" the model is handed, the
+    # less it has to invent.
+    def self.comments(game : Game, judgements : Hash(Int32, Judgement),
+                      verdicts : Hash(Int32, Verdict)) : String
+      String.build do |io|
+        io << "#{game.white} vs #{game.black}, result #{game.result.empty? ? "unfinished" : game.result}.\n"
+        io << "Evaluations are from white's point of view.\n"
+        io << "The moves, one line per ply, with what the engine saw:\n"
+        position = Position.new(game.start_fen)
+        game.moves.each_with_index do |san, index|
+          ply = index + 1
+          move = game.move_at(ply)
+          next unless move
+
+          io << comments_line(game, judgements, verdicts, position, ply, san, move)
+          io << "\n"
+        end
+        io << "How it ended: #{game.outcome}\n" if game.outcome
+      end
+    end
+
+    # One ply's line for #comments: the move and what the engine saw
+    # around it. Walks `position` past the move, so the caller's walk
+    # stays in step with the game.
+    private def self.comments_line(game : Game, judgements : Hash(Int32, Judgement),
+                                   verdicts : Hash(Int32, Verdict), position : Position,
+                                   ply : Int32, san : String, move : Move) : String
+      mover = Review.mover_of(ply)
+      String.build do |io|
+        io << "#{ply}| #{san} (#{mover.white? ? "White" : "Black"}"
+        io << ", takes a #{move.captured.to_s.downcase}" if move.captured
+        io << ")"
+
+        before_fen = position.fen
+        position.play(move)
+        if position.checkmate?
+          io << ", checkmate"
+        elsif position.in_check?
+          io << ", check"
+        end
+
+        if judgement = judgements[ply]?
+          io << ": #{judgement.after}, #{judgement.label.label_name}"
+          io << verdict_preferred(judgement, verdicts, mover, ply, before_fen)
+        end
+      end
+    end
+
+    # For a move the engine regretted: the move it preferred, what it
+    # thought of it, and how it expected the line to run on.
+    private def self.verdict_preferred(judgement : Judgement, verdicts : Hash(Int32, Verdict),
+                                       mover : Side, ply : Int32, before_fen : String) : String
+      return "" unless judgement.better?
+
+      before = verdicts[ply - 1]?
+      return "" unless before
+
+      String.build do |io|
+        io << ", the engine preferred #{judgement.best_san}"
+        if line = before.alternatives.first?
+          io << " (#{line.score.for(mover)})"
+          continuation = continuation_of(Position.new(before_fen), line)
+          io << ", then #{continuation}" unless continuation.empty?
+        end
+      end
+    end
+
     # What the coach is told when it is asked to sum a whole game up: the
-    # moves with the engine's verdict and evaluation for each.
+    # moves with the engine's mark and its evaluation for each.
     def self.summary(game : Game, judgements : Hash(Int32, Judgement)) : String
       String.build do |io|
         io << "#{game.white} vs #{game.black}, result #{game.result.empty? ? "unfinished" : game.result}.\n"
+        io << "Evaluations are from white's point of view.\n"
         if judgements.empty?
           io << "The engine did not judge this game.\n"
         else
@@ -329,16 +429,39 @@ module Chessclub
       end
     end
 
-    # The engine's rated moves for the position, in SAN, so the coach
-    # can only suggest moves that exist.
+    # The engine's rated moves for the position, in SAN, each with how
+    # the engine expects the line to run on — so the coach can explain
+    # the tactical consequences, and can only suggest moves that exist.
     private def self.top_moves_line(verdict : Verdict, position : Position, ply : Int32) : String
       named = verdict.alternatives.compact_map do |line|
         candidate = position.from_uci(line.move)
-        "#{San.of(position, candidate)} (#{line.score.for(Review.mover_of(ply))})" if candidate
+        next unless candidate
+
+        detail = line.score.for(Review.mover_of(ply)).to_s
+        continuation = continuation_of(position, line)
+        detail += ", then #{continuation}" unless continuation.empty?
+        "#{San.of(position, candidate)} (#{detail})"
       end
       return "" if named.empty?
 
       "The engine's top moves here — suggest only these: #{named.join(", ")}.\n"
+    end
+
+    # How the engine expects a line to run on after its first move, in
+    # SAN: the continuation it gave with the candidate. The line's first
+    # move is the candidate itself — played here, not reported, since
+    # the caller names it already.
+    private def self.continuation_of(position : Position, line : Line, limit : Int32 = 3) : String
+      walk = Position.new(position.fen)
+      parts = [] of String
+      line.pv.first(limit + 1).each_with_index do |uci, index|
+        move = walk.from_uci(uci)
+        break unless move
+
+        parts << San.of(walk, move) if index > 0
+        walk.play(move)
+      end
+      parts.join(", ")
     end
 
     # The moves as "1. e4 e5 2. f4 exf4".
