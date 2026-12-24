@@ -332,7 +332,6 @@ module Chessclub
 
       return unless square.in?(marks)
 
-      cell = cell_size(area.w, area.h)
       center_x = area.x + area.w / 2
       center_y = area.y + area.h / 2
       if enemy_on?(square)
