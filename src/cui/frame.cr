@@ -364,6 +364,34 @@ module Cui
 
     # Scrolls the scroll area with the given id to a y position (the point
     # coordinates of the content, as #last_rect reports them).
+    # A box of a fixed width, laid out in one direction: a move's cell, a
+    # whole column of the window. `height` pins the box's height, and
+    # `background_color`/`radius` paint it (a bar, a chip). Rows center
+    # their content vertically; columns stretch it across the width.
+    def fixed_box(direction : LibCui::Dir, width : Number, gap : Number,
+                  height : Number? = nil, background_color : LibCui::Color? = nil,
+                  radius : Float32? = nil, &) : Nil
+      opts = LibCui::Box.new
+      opts.dir = direction.value
+      opts.gap = gap.to_f32
+      opts.width.kind = 2 # CUI_SIZE_FIXED
+      opts.width.value = width.to_f32
+      if height
+        opts.height.kind = 2 # CUI_SIZE_FIXED
+        opts.height.value = height.to_f32
+      end
+      if background_color
+        opts.bg = background_color
+        opts.radius = radius if radius
+      end
+      LibCui.box_begin(@ui, pointerof(opts))
+      begin
+        yield self
+      ensure
+        LibCui.box_end(@ui)
+      end
+    end
+
     def scroll_to(scroll_id : String, y : Number) : Nil
       LibCui.scroll_to(@ui, scroll_id, y.to_f32)
     end

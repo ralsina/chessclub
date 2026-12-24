@@ -128,19 +128,28 @@ module Chessclub
 
     private def draw_game(screen : Cui::Frame, game : Chesscom::Summary) : Nil
       clicked = screen.card(clickable: true, pad_x: 10, pad_y: 6) do
-        screen.row(gap: 12) do
+        screen.row(gap: 10) do
           screen.text(game.played_at, nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
           screen.text(game.opponent_of(@user), grow: true)
+
+          # Fixed slots, so every row's badges and side sit in the same
+          # columns whatever their text widths are.
           outcome = game.outcome_of(@user)
           tone = case outcome
                  when :win  then LibCui::Tone::Success
                  when :loss then LibCui::Tone::Danger
                  else            LibCui::Tone::Neutral
                  end
-          screen.badge(outcome.to_s, tone: tone)
-          screen.badge(game.time_class)
-          screen.text(game.side_of(@user) == :white ? "as White" : "as Black", nowrap: true,
-            color: screen.token_color(LibCui::Token::TextMuted))
+          screen.fixed_box(LibCui::Dir::Row, 40, gap: 0) do
+            screen.badge(outcome.to_s, tone: tone)
+          end
+          screen.fixed_box(LibCui::Dir::Row, 62, gap: 0) do
+            screen.badge(game.time_class)
+          end
+          screen.fixed_box(LibCui::Dir::Row, 64, gap: 0) do
+            screen.text(game.side_of(@user) == :white ? "as White" : "as Black", nowrap: true,
+              color: screen.token_color(LibCui::Token::TextMuted))
+          end
         end
       end
       @picked = game.pgn if clicked

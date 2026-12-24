@@ -596,7 +596,7 @@ module Chessclub
     # strip layout the column keeps its chrome spare: no engine line
     # (the header badge says it), no outcome line.
     private def draw_game_column(screen : Cui::Frame) : Nil
-      fixed_box(screen, LibCui::Dir::Column, @layout.game_w, gap: 8) do
+      screen.fixed_box(LibCui::Dir::Column, @layout.game_w, gap: 8) do
         screen.heading("#{@game.white} – #{@game.black}", 3)
         draw_facts(screen)
         draw_engine_line(screen) unless @layout.narrow
@@ -815,12 +815,12 @@ module Chessclub
       screen.scroll(id: "moves", height: @layout.moves_h) do
         # The labels: which column is whose, and the move numbers.
         screen.row(gap: 8) do
-          fixed_box(screen, LibCui::Dir::Row, 26, gap: 0) do
+          screen.fixed_box(LibCui::Dir::Row, 26, gap: 0) do
             screen.text("#", nowrap: true, size: 12,
               color: screen.token_color(LibCui::Token::TextMuted))
           end
           {"White", "Black"}.each do |side|
-            fixed_box(screen, LibCui::Dir::Row, @layout.cell_w, gap: 0) do
+            screen.fixed_box(LibCui::Dir::Row, @layout.cell_w, gap: 0) do
               screen.text(side, nowrap: true, size: 12,
                 color: screen.token_color(LibCui::Token::TextMuted))
             end
@@ -837,7 +837,7 @@ module Chessclub
           # is taller than a line of text — and every other one tinted.
           screen.row(gap: 8, height: row_height,
             background_color: index.even? ? screen.token_color(LibCui::Token::SurfaceMuted) : nil) do
-            fixed_box(screen, LibCui::Dir::Row, 26, gap: 0) do
+            screen.fixed_box(LibCui::Dir::Row, 26, gap: 0) do
               screen.text("#{index + 1}.", nowrap: true)
             end
             [index * 2 + 1, index * 2 + 2].each do |ply|
@@ -848,8 +848,8 @@ module Chessclub
               # before the engine has marked anything. Inside the cell, the
               # move, its mark and its evaluation each keep a slot of their
               # own, so all four numbers of a row sit in columns.
-              fixed_box(screen, LibCui::Dir::Row, @layout.cell_w, gap: 6) do
-                fixed_box(screen, LibCui::Dir::Column, @layout.san_w, gap: 2) do
+              screen.fixed_box(LibCui::Dir::Row, @layout.cell_w, gap: 6) do
+                screen.fixed_box(LibCui::Dir::Column, @layout.san_w, gap: 2) do
                   screen.row do
                     variant = ply == @game.ply ? LibCui::ButtonVariant::Primary : LibCui::ButtonVariant::Ghost
                     # CUI knows a button by its text, so the move's number is put
@@ -862,7 +862,7 @@ module Chessclub
                       color: screen.token_color(LibCui::Token::TextMuted))
                     fraction = (clock / initial_time).clamp(0.0, 1.0)
                     bar_w = (@layout.san_w.to_f32 * fraction).clamp(4.0, @layout.san_w.to_f32)
-                    fixed_box(screen, LibCui::Dir::Row, bar_w, gap: 0, height: 5,
+                    screen.fixed_box(LibCui::Dir::Row, bar_w, gap: 0, height: 5,
                       background_color: time_color(fraction), radius: 2.0_f32) do
                     end
                   end
@@ -872,37 +872,6 @@ module Chessclub
             end
           end
         end
-      end
-    end
-
-    # A box of a fixed width, laid out in one direction: a move's cell, a
-    # whole column of the window. `height` pins the box's height too. The
-    # alignment stays CUI's default — for a row that centers the content
-    # vertically, which is what a slot in a fixed-height row wants, and
-    # for a column it stretches children across the width, which the
-    # chat's input row lives on. (align only ever touches the cross axis:
-    # a row's children are laid left to right regardless.)
-    private def fixed_box(screen : Cui::Frame, direction : LibCui::Dir, width : Number, gap : Number,
-                          height : Number? = nil, background_color : LibCui::Color? = nil,
-                          radius : Float32? = nil, &) : Nil
-      opts = LibCui::Box.new
-      opts.dir = direction.value
-      opts.gap = gap.to_f32
-      opts.width.kind = 2 # CUI_SIZE_FIXED
-      opts.width.value = width.to_f32
-      if height
-        opts.height.kind = 2 # CUI_SIZE_FIXED
-        opts.height.value = height.to_f32
-      end
-      if background_color
-        opts.bg = background_color
-        opts.radius = radius if radius
-      end
-      LibCui.box_begin(screen.ui, pointerof(opts))
-      begin
-        yield
-      ensure
-        LibCui.box_end(screen.ui)
       end
     end
 
@@ -919,14 +888,14 @@ module Chessclub
                    end
       mark_w = @layout.cell_w >= 130 ? 30 : 26
       width = (@layout.cell_w - @layout.san_w - mark_w - 12).clamp(24, 64)
-      fixed_box(screen, LibCui::Dir::Row, width, gap: 0) do
+      screen.fixed_box(LibCui::Dir::Row, width, gap: 0) do
         if evaluation
           screen.text(evaluation, nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
         end
       end
 
       mark_w = @layout.cell_w >= 130 ? 30 : 26
-      fixed_box(screen, LibCui::Dir::Row, mark_w, gap: 0) do
+      screen.fixed_box(LibCui::Dir::Row, mark_w, gap: 0) do
         if judgement
           screen.badge(judgement.label.mark, tone: tone_of(judgement.label),
             min_width: mark_w, small: true)
@@ -1010,10 +979,10 @@ module Chessclub
 
     # The coach's column: the conversation so far, and where to ask.
     private def draw_chat(screen : Cui::Frame) : Nil
-      fixed_box(screen, LibCui::Dir::Column, @layout.chat_w, gap: 10) do
+      screen.fixed_box(LibCui::Dir::Column, @layout.chat_w, gap: 10) do
         screen.row(gap: 10, align: 1) do
           @robot.draw(screen)
-          fixed_box(screen, LibCui::Dir::Column, @layout.chat_w - 38, gap: 0) do
+          screen.fixed_box(LibCui::Dir::Column, @layout.chat_w - 38, gap: 0) do
             screen.card(pad_x: 12, pad_y: 9) do
               draw_balloon(screen)
             end
@@ -1035,7 +1004,7 @@ module Chessclub
     end
 
     private def draw_messages(screen : Cui::Frame, messages : Array(Coach::ChatMessage)) : Nil
-      fixed_box(screen, LibCui::Dir::Column, @layout.chat_w - 24, gap: 12) do
+      screen.fixed_box(LibCui::Dir::Column, @layout.chat_w - 24, gap: 12) do
         messages.each_with_index do |message, index|
           # Where the last entry starts, in content coordinates: the
           # bottom of whatever came before it, plus the gap between
@@ -1071,7 +1040,7 @@ module Chessclub
 
     private def draw_chat_placeholder(screen : Cui::Frame) : Nil
       if @coach
-        fixed_box(screen, LibCui::Dir::Column, @layout.chat_w - 24, gap: 10, height: @layout.chat_h - 24) do
+        screen.fixed_box(LibCui::Dir::Column, @layout.chat_w - 24, gap: 10, height: @layout.chat_h - 24) do
           if @coach.try(&.thinking?)
             screen.spacer
             screen.row(gap: 8) do
@@ -1089,7 +1058,7 @@ module Chessclub
           end
         end
       else
-        fixed_box(screen, LibCui::Dir::Column, @layout.chat_w - 24, gap: 10, height: @layout.chat_h - 24) do
+        screen.fixed_box(LibCui::Dir::Column, @layout.chat_w - 24, gap: 10, height: @layout.chat_h - 24) do
           screen.spacer
           screen.icon(Cui::CUI_ICON_MESSAGE_SQUARE, 26)
           screen.text("The coach is off.")
