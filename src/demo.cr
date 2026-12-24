@@ -13,6 +13,9 @@ module Chessclub
     [BlackElo "?"]
     [TimeControl "-"]
     [Termination "Unterminated"]
+    [ECO "C33"]
+    [Opening "King's Gambit"]
+    [Variation "Bishop's Gambit"]
 
     1. e4 {[%clk 0:10:00]} e5 {[%clk 0:10:00]} 2. f4 {[%clk 0:09:56]} exf4 {[%clk 0:09:54]}
     3. Bc4 {[%clk 0:09:51]} Qh4+ {[%clk 0:09:49]} 4. Kf1 {[%clk 0:09:44]} b5 {[%clk 0:09:45]}

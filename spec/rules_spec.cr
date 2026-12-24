@@ -193,6 +193,26 @@ module Chessclub
       parsed.clocks[2].should be_nil
     end
 
+    it "names the opening from lichess-style headers" do
+      headers = %([Opening "Scandinavian Defense"]\n[Variation "Modern Variation"]\n[ECO "B01"]\n)
+      game = Game.load(headers + "\n1. e4 d5 2. exd5 Qxd5 1-0")
+
+      game.opening_label.should eq("B01 · Scandinavian Defense, Modern Variation")
+    end
+
+    it "names the opening from chess.com's ECOUrl slug" do
+      headers = %([ECO "C46"]\n[ECOUrl "https://www.chess.com/openings/Three-Knights-Opening-3...Bc5"]\n)
+      game = Game.load(headers + "\n1. e4 e5 2. Nf3 Nc6 3. Nc3 Bc5 1-0")
+
+      game.opening_label.should eq("C46 · Three Knights Opening 3...Bc5")
+    end
+
+    it "has no opening to name when the headers say nothing" do
+      game = Game.load("[White \"A\"]\n\n1. e4 e5 1-0")
+
+      game.opening_label.should be_nil
+    end
+
     it "reads only the first game of a file" do
       parsed = Pgn.parse("[White \"A\"]\n\n[Result \"1-0\"]\n\n1. e4 1-0\n\n[White \"B\"]\n[Result \"0-1\"]\n\n1. d4 0-1")
 

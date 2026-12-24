@@ -127,6 +127,29 @@ module Chessclub
       @headers["TimeControl"]?
     end
 
+    # The opening, as far as the headers know it: "C33 · King's Gambit,
+    # Bishop's Gambit". lichess names the opening directly, chess.com
+    # only drops its name into the ECOUrl — "three-knights-opening-3...
+    # bc5" — where the words between the dashes are the name.
+    def opening_label : String?
+      name = @headers["Opening"]?
+      variation = @headers["Variation"]?
+      if name.nil? && (url = @headers["ECOUrl"]?)
+        if slug = url.split("/openings/").last?
+          slug = slug.split("?").first
+          name = slug.gsub("-", " ").strip
+        end
+      end
+      return if name.nil? || name.empty?
+
+      label = name.dup
+      label += ", #{variation}" if variation && !variation.empty?
+      if eco = @headers["ECO"]?
+        label = "#{eco} · #{label}"
+      end
+      label
+    end
+
     def time_control_label : String?
       control = @headers["TimeControl"]? || return
       return "daily" if control.matches?(/^1\//)

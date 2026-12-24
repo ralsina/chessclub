@@ -15,7 +15,7 @@ module Chessclub
     # The player's newest `limit` games, newest first, each with the
     # clock comments that make the review's time bars work.
     def self.latest(username : String, limit : Int32 = 30) : Array(Summary)
-      url = "https://lichess.org/api/games/user/#{URI.encode_path(username)}?max=#{limit}&clocks=true"
+      url = "https://lichess.org/api/games/user/#{URI.encode_path(username)}?max=#{limit}&clocks=true&opening=true"
       headers = HTTP::Headers{
         "Accept"     => "application/x-chess-pgn",
         "User-Agent" => USER_AGENT,
@@ -61,6 +61,9 @@ module Chessclub
     # One game of the export, as a Summary. Nil when it has no result.
     def self.summary(text : String, username : String) : Summary?
       headers = headers_of(text)
+      # Only standard chess can be reviewed; the export names the rest.
+      return unless headers.fetch("Variant", "Standard") == "Standard"
+
       result = headers["Result"]?
       return unless result && {"1-0", "0-1", "1/2-1/2"}.includes?(result)
 

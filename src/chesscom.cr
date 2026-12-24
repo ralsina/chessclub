@@ -44,6 +44,8 @@ module Chessclub
     # progress, not finished ones to review, and are left out.
     def self.month_games(json : String) : Array(Summary)
       JSON.parse(json)["games"].as_a.compact_map do |game|
+        # Only chess can be reviewed; the variant games are left out.
+        next unless game.dig?("rules").try(&.as_s).in?("chess", nil)
         pgn = game["pgn"]?.try(&.as_s) || next
 
         Summary.new(

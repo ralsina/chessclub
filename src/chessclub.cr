@@ -914,6 +914,13 @@ module Chessclub
           screen.badge(label)
         end
       end
+
+      # The opening gets a line of its own: its names run long, and the
+      # facts row truncates them.
+      if label = @game.opening_label
+        screen.text(label, size: 12, nowrap: true,
+          color: screen.token_color(LibCui::Token::TextSecondary))
+      end
     end
 
     # What the engine is doing, in a line.

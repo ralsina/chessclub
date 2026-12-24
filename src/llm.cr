@@ -327,6 +327,7 @@ module Chessclub
       String.build do |io|
         io << "#{game.white} vs #{game.black}, result #{game.result.empty? ? "unfinished" : game.result}.\n"
         io << player_line(game, user) if user && !user.empty?
+        io << "The opening: #{game.opening_label}.\n" if game.opening_label
         io << "Evaluations are from white's point of view.\n"
         io << "The game so far: #{numbered_moves(game)}\n" unless game.moves.empty?
 
