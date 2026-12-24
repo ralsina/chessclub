@@ -2,6 +2,8 @@ require "docopt"
 require "docopt/config"
 require "./board"
 require "./game"
+require "./openings"
+require "./version"
 require "./demo"
 require "./piece_set"
 require "./engine"
@@ -10,8 +12,6 @@ require "./picker"
 
 # Chessclub: a chess board with your games on it, to step through them.
 module Chessclub
-  VERSION = "0.1.0"
-
   USAGE = <<-DOCOPT
     Chessclub: a chess board with your games on it.
 
@@ -469,6 +469,9 @@ module Chessclub
     # The hint arrow's texture outlives the per-frame Board: see Board.
     @hint_texture : LibCui::Texture = 0
     @hint_key : Tuple(Square, Square, Int32)? = nil
+    # The opening, when the headers are silent and the explorer knows.
+    @openings : Openings::Lookup
+    @opening_label : String? = nil
     @engine : Engine? = nil
     @analyst : Analyst? = nil
     @judgements : Hash(Int32, Judgement) = {} of Int32 => Judgement
@@ -506,6 +509,8 @@ module Chessclub
 
     def initialize(@game : Game, @pieces : PieceSet, @depth : Int32, coach : Coach::Config?,
                    backable : Bool = false, @user : String = "")
+      @openings = Openings::Lookup.new
+      @openings.start(@game)
       @layout = Layout.of(WINDOW_WIDTH, WINDOW_HEIGHT)
       @mark = PieceMark.new(@pieces, Piece.from_fen('N'))
       @robot = RobotFace.new
@@ -916,8 +921,12 @@ module Chessclub
       end
 
       # The opening gets a line of its own: its names run long, and the
-      # facts row truncates them.
-      if label = @game.opening_label
+      # facts row truncates them. The explorer's answer, when the
+      # headers were silent, arrives here on some later frame.
+      if found = @openings.poll
+        @opening_label = found
+      end
+      if label = @game.opening_label || @opening_label
         screen.text(label, size: 12, nowrap: true,
           color: screen.token_color(LibCui::Token::TextSecondary))
       end

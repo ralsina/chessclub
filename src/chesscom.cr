@@ -2,6 +2,7 @@ require "json"
 require "http/client"
 
 require "./summary"
+require "./version"
 
 module Chessclub
   # The public chess.com API: a player's finished games, month by month.

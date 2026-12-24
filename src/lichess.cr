@@ -1,6 +1,7 @@
 require "http/client"
 
 require "./summary"
+require "./version"
 
 module Chessclub
   # The public lichess API: a player's newest finished games, as one
