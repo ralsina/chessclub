@@ -23,7 +23,7 @@ jobs:
         # built from source into the linker's path.
         run: |
           apk add --no-cache g++ meson ninja xorgproto \
-            libx11-dev libx11-static libxcb-dev libxcb-static libxdmcp-dev libvterm-dev
+            libx11-dev libx11-static libxcb-dev libxcb-static libxdmcp-dev
           wget -qO- https://www.x.org/releases/individual/lib/libXau-1.0.12.tar.gz | tar xz
           cd libXau-1.0.12
           meson setup build -Ddefault_library=both >/dev/null
@@ -60,7 +60,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Libraries
-        run: brew install sdl2 pkg-config libvterm
+        run: brew install sdl2 pkg-config
       - uses: crystal-lang/install-crystal@v1
         with:
           crystal: "1.22.1"
