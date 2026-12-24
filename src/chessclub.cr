@@ -172,6 +172,12 @@ module Chessclub
     end
   end
 
+  # The review of one game, opened with whatever the player is known as.
+  private def self.review_window(game : Game, pieces : PieceSet, depth : Int32,
+                                 coach : Coach::Config?, user : String?) : Window
+    Window.new(game, pieces, depth, coach, user: user || "")
+  end
+
   private def self.run_with(options : Docopt::ConfigOptions) : Nil
     if options.bool?("--list-pieces")
       puts PieceSet.available.join("\n")
@@ -194,7 +200,7 @@ module Chessclub
     begin
       if options.bool?("--demo") || options.string?("<pgn>")
         game_text = options.bool?("--demo") ? DEMO_PGN : File.read(options.string("<pgn>"))
-        window = Window.new(Game.load(game_text), pieces, depth, coach)
+        window = review_window(Game.load(game_text), pieces, depth, coach, user)
         app.run { |screen| window.frame(screen) }
       elsif user
         shell = Shell.new(user, pieces, depth, coach)
@@ -319,7 +325,7 @@ module Chessclub
         end
       elsif picker = @picker
         if text = picker.frame(screen)
-          @review = Window.new(Game.load(text), @pieces, @depth, @coach, backable: true)
+          @review = Window.new(Game.load(text), @pieces, @depth, @coach, backable: true, user: @user)
         end
       end
     end
@@ -475,7 +481,8 @@ module Chessclub
     @layout : Layout
     @chat_buffer : Bytes
 
-    def initialize(@game : Game, @pieces : PieceSet, @depth : Int32, coach : Coach::Config?, backable : Bool = false)
+    def initialize(@game : Game, @pieces : PieceSet, @depth : Int32, coach : Coach::Config?,
+                   backable : Bool = false, @user : String = "")
       @layout = Layout.of(WINDOW_WIDTH, WINDOW_HEIGHT)
       @mark = PieceMark.new(@pieces, Piece.from_fen('N'))
       @robot = RobotFace.new
@@ -484,7 +491,7 @@ module Chessclub
       @chat_buffer = Bytes.new(1024)
       start_analysis(depth) if depth > 0
       if coach
-        @coach = Coach.new(coach) { CoachContext.of(@game, (@analyst.try(&.verdicts) || {} of Int32 => Verdict), @judgements, @game.ply, @coach_comments) }
+        @coach = Coach.new(coach) { CoachContext.of(@game, (@analyst.try(&.verdicts) || {} of Int32 => Verdict), @judgements, @game.ply, @coach_comments, @user.empty? ? nil : @user) }
       else
         @coach_note = "no endpoint configured"
         @ready = true
@@ -753,7 +760,10 @@ module Chessclub
       @coach_seeded = true
       summary = CoachContext.summary(@game, @judgements)
       coach.seed(SUMMARY_QUESTION, summary)
-      coach.request_comments(summary, @game.moves)
+      # The comments get the fullest picture: per-ply facts and, for the
+      # moves worth regretting, the line the engine wanted instead.
+      verdicts = @analyst.try(&.verdicts) || {} of Int32 => Verdict
+      coach.request_comments(CoachContext.comments(@game, @judgements, verdicts), @game.moves)
     end
 
     # What the engine made of the position on the board.
