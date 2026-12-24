@@ -716,7 +716,7 @@ module Chessclub
       @coach_seeded = true
       summary = CoachContext.summary(@game, @judgements)
       coach.seed(SUMMARY_QUESTION, summary)
-      coach.request_comments(summary)
+      coach.request_comments(summary, @game.moves)
     end
 
     # What the engine made of the position on the board.

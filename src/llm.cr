@@ -39,8 +39,11 @@ module Chessclub
     getter? thinking : Bool
 
     # The opening question for the pre-cooked comments: answered outside
-    # the conversation, one line per move.
-    COMMENTS_QUESTION = "Write one short coaching comment for every move of this game — at most one sentence each, plain text, no markdown. Say what the move was trying to do, or why it was good or bad, using the engine's verdict where it matters; do not just repeat the numbers. Answer with one line per move in exactly this format:\n12| the comment\nstarting at move 1 and covering every move."
+    # the conversation, one line per half-move. The ply and the move are
+    # spelled out in every line, because a bare number is read as a move
+    # count by the model about as often as a ply, and then every comment
+    # lands on the wrong move.
+    COMMENTS_QUESTION = "Write one short coaching comment for every move of this game — every half-move, White and Black each get their own line. At most one sentence each, plain text, no markdown. Say what the move was trying to do, or why it was good or bad, using the engine's verdict where it matters; do not just repeat the numbers. Number the lines by ply — a ply is one move by one player: ply 1 is White's first move, ply 2 is Black's reply, ply 3 is White's second move, and so on, up to the last move played. Begin every line with the ply, then the move itself as written in the game, then your comment, in exactly this format:\n1| e4 — the comment\n2| e5 — the comment\nWork through the moves listed below in order; every one gets a line."
 
     @context : -> String
     # Every turn, including the coach's own opening ones, as the endpoint
@@ -107,15 +110,24 @@ module Chessclub
     end
 
     # Asks the endpoint for one comment per move, from the whole-game
-    # context. Nothing waits; they arrive through #poll_comments. Asked
-    # once; runs on the coach's worker after anything already queued.
-    def request_comments(context : String) : Nil
+    # context. `moves` is the game's SAN list: it is appended to the
+    # context as a ply-by-ply listing, and used to file each answer line
+    # under the move it actually names. Nothing waits; they arrive
+    # through #poll_comments. Asked once; runs on the coach's worker
+    # after anything already queued.
+    def request_comments(context : String, moves : Array(String)? = nil) : Nil
       return if @comments_requested
 
       @comments_requested = true
       @worker.spawn do
-        reply = complete(Array(ChatMessage).new, COMMENTS_QUESTION, context, remember: false)
-        @lock.synchronize { @comments_done = Coach.parse_comments(reply.content) }
+        full = context
+        if moves && !moves.empty?
+          listing = moves.map_with_index { |san, index| "#{index + 1}| #{san}" }.join(" ")
+          full = "#{context}\nThe moves by ply: #{listing}"
+        end
+        reply = complete(Array(ChatMessage).new, COMMENTS_QUESTION, full, remember: false)
+        comments = Coach.parse_comments(reply.content, moves)
+        @lock.synchronize { @comments_done = comments }
       rescue
         @lock.synchronize { @comments_done = {} of Int32 => String }
       end
@@ -132,15 +144,29 @@ module Chessclub
     end
 
     # Reads "12| the comment" lines out of an answer. Anything else —
-    # introductions, code fences — is ignored.
-    def self.parse_comments(text : String) : Hash(Int32, String)
+    # introductions, code fences — is ignored. When `moves` is given,
+    # lines that name their move ("12| Nf3 — develops") are filed under
+    # the ply where that move really is: the number on the line is
+    # whatever the model counted, and models count moves as often as
+    # plies, which once put every comment on the wrong move.
+    def self.parse_comments(text : String, moves : Array(String)? = nil) : Hash(Int32, String)
       comments = {} of Int32 => String
       text.each_line do |line|
         stripped = line.strip
         next if stripped.empty? || stripped.starts_with?("```")
 
-        if (match = stripped.match(/\A(\d+)\s*\|\s*(.+)\z/)) && (ply = match[1].to_i?)
-          comments[ply] = match[2].strip
+        if (match = stripped.match(/\A(\d+)\s*\|\s*(.+)\z/)) && (number = match[1].to_i?)
+          rest = match[2]
+          ply = number
+          if moves && (head = rest.match(/\A([A-Za-z0-9][A-Za-z0-9\-+=#]*)/))
+            word = head[1].rstrip("!?+#")
+            if found = moves.index(word)
+              ply = found + 1
+              rest = rest[head[0].size..]
+            end
+          end
+          comment = rest.sub(/\A\s*[!?+#]*\s*[:—–\-]?\s*/, "").strip
+          comments[ply] = comment unless comment.empty?
         end
       end
       comments

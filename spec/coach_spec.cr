@@ -112,6 +112,54 @@ module Chessclub
       comments[18]?.should eq("loses a piece; better was g6")
     end
 
+    it "files a comment under the move it names, not the line's number" do
+      # The model numbered by move count (two plies per number) but named
+      # the move on every line, as the prompt now asks it to.
+      moves = ["e4", "e5", "Nf3", "Nc6", "Bb5", "a6"]
+      text = "1| e4 — seizes the centre\n1| e5 — the mirror reply\n" \
+             "2| Nf3! develops with a hit on e5\n2| Nc6: defends e5\n" \
+             "3| Bb5?? loses nothing yet\n3| a6 asks the bishop why\n"
+      comments = Coach.parse_comments(text, moves)
+
+      comments.size.should eq(6)
+      comments[1]?.should eq("seizes the centre")
+      comments[2]?.should eq("the mirror reply")
+      comments[3]?.should eq("develops with a hit on e5")
+      comments[4]?.should eq("defends e5")
+      comments[5]?.should eq("loses nothing yet")
+      comments[6]?.should eq("asks the bishop why")
+    end
+
+    it "keeps the line's number for comments that name no move" do
+      moves = ["e4", "e5"]
+      comments = Coach.parse_comments("1| good developing move\n2| an ordinary reply\n", moves)
+      comments[1]?.should eq("good developing move")
+      comments[2]?.should eq("an ordinary reply")
+    end
+
+    it "asks the comments request with the ply listing when moves are given" do
+      server, asked = Chessclub.fake_endpoint do
+        {"choices" => [{"message" => {"role" => "assistant", "content" => "1| an opening\n"}}]}.to_json
+      end
+      address = server.bind_tcp(0)
+      spawn { server.listen }
+
+      coach = Coach.new(Coach::Config.new("http://127.0.0.1:#{address.port}/v1", "test-model", nil)) { "now" }
+      coach.request_comments("the whole game", ["e4", "e5"])
+      comments = nil
+      500.times do
+        comments = coach.poll_comments
+        break if comments
+
+        sleep 10.milliseconds
+      end
+      raise "the comments never arrived" unless comments
+
+      body, _auth = asked.receive
+      body.should contain("The moves by ply: 1| e4 2| e5")
+      server.close
+    end
+
     it "fetches comments for every move, outside the conversation" do
       server, asked = Chessclub.fake_endpoint do
         {"choices" => [{"message" => {"role" => "assistant", "content" => "1| an opening\n2| the reply\n"}}]}.to_json
