@@ -1,0 +1,10 @@
+version: 2.0
+shards:
+  ameba:
+    git: https://github.com/crystal-ameba/ameba.git
+    version: 1.7.1
+
+  docopt:
+    git: https://github.com/ralsina/docopt.cr.git
+    version: 1.5.0
+

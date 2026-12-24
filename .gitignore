@@ -1,0 +1,10 @@
+/lib/
+/bin/
+/.shards/
+*.dwarf
+*.o
+ext/libchess/upstream/src/*.o
+ext/libchess/shim.o
+*.a
+*.backend
+*.stamp

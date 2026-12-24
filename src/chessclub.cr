@@ -1,0 +1,1175 @@
+require "docopt"
+require "docopt/config"
+require "./board"
+require "./game"
+require "./demo"
+require "./piece_set"
+require "./engine"
+require "./llm"
+require "./picker"
+
+# Chessclub: a chess board with your games on it, to step through them.
+module Chessclub
+  VERSION = "0.1.0"
+
+  USAGE = <<-DOCOPT
+    Chessclub: a chess board with your games on it.
+
+    Usage:
+      chessclub --demo [--pieces=<set>] [--depth=<plies>] [--width=<points>] [--height=<points>] [--print-config]
+      chessclub <pgn> [--pieces=<set>] [--depth=<plies>] [--width=<points>] [--height=<points>] [--print-config]
+      chessclub [--user=<name>] [--pieces=<set>] [--depth=<plies>] [--width=<points>] [--height=<points>] [--print-config]
+      chessclub --list-pieces
+      chessclub [--print-config]
+      chessclub -h | --help
+      chessclub --version
+
+    Options:
+      -h --help        Show this screen.
+      --version        Show version.
+      --demo           Open with a sample game.
+      --pieces=<set>   The piece set to draw with: one of your own sets,
+                       or the bundled one (default: staunty).
+      --list-pieces    Name the piece sets that can be drawn, and exit.
+      --depth=<plies>  How deep Stockfish looks into each position; deeper
+                       is truer and slower (a 45-move game takes about 6
+                       seconds at 12 and 15 at 14). 0 turns the engine off
+                       [default: 12].
+      --llm-base-url=<url>  The coach's endpoint: an OpenAI-compatible
+                            chat API, e.g. https://api.z.ai/api/paas/v4.
+      --llm-model=<model>   The model to ask, e.g. glm-5.3-flash.
+      --llm-api-key=<key>   The endpoint's key, when it asks for one.
+      --user=<name>    Open the latest games of this chess.com player to
+                       pick from. Defaults to the `user` setting.
+      --width=<points>   How wide to open the window [default: 1480].
+      --height=<points>  How tall to open the window [default: 840]. The
+                         layout follows the window, however it is resized.
+      --print-config   Print every setting as YAML, as the settings file
+                       reads, and exit.
+
+    Settings come from the command line, then CHESSCLUB_* environment
+    variables (CHESSCLUB_LLM_BASE_URL, CHESSCLUB_LLM_MODEL,
+    CHESSCLUB_LLM_API_KEY, CHESSCLUB_DEPTH), then the YAML file at
+    ~/.config/chessclub/config.yml, then the defaults above. The coach
+    chat only works once --llm-base-url and --llm-model say where to ask.
+    With no game given, a `user` setting opens their latest games.
+    DOCOPT
+
+  WINDOW_WIDTH  = 1480
+  WINDOW_HEIGHT =  840
+  BOARD_SIZE    =  640
+  # The columns beside the board: the game, and the coach's place.
+  GAME_COLUMN_WIDTH = 380
+  CHAT_COLUMN_WIDTH = 310
+  MOVE_LIST_HEIGHT  = 460
+  CHAT_HEIGHT       = 460
+  # How far down a scroll area a move the list jumps to is put, in points,
+  # and how tall one of its rows is.
+  MOVE_IN_VIEW    = 180
+  MOVE_ROW_HEIGHT =  36
+  # Room for a move, its mark and its evaluation, at the widest.
+  MOVE_CELL_WIDTH = 150
+
+  # What fits the window right now: how big the board may be, how wide
+  # the side columns are, and how tall the scroll areas are. Recomputed
+  # on every frame, since the window can be resized at any moment.
+  record Layout, board : Int32, game_w : Int32, chat_w : Int32, cell_w : Int32,
+    san_w : Int32, moves_h : Int32, chat_h : Int32, narrow : Bool do
+    # The window's chrome around the content: header, separator, padding,
+    # and the gaps between columns.
+    CHROME_W = 124
+    CHROME_H =  98
+
+    # The side columns give back width they cannot use: the game column
+    # stays between 280 and 520, the coach's between 240 and 300, and the
+    # board takes the rest, between 256 and 780. Under 860 the coach
+    # moves to a compact full-width strip below the board.
+    def self.of(vw : Int32, vh : Int32) : Layout
+      content_h = vh - CHROME_H
+
+      # The board card also carries the captured-material rows: give them
+      # their room.
+      captured_room = 58
+
+      if vw >= 860
+        chat_w = (vw / 5).to_i.clamp(240, 300)
+        board = {content_h - captured_room, vw - CHROME_W - 380 - chat_w}.min.clamp(256, 780)
+        game_w = (vw - CHROME_W - chat_w - board).clamp(280, 520)
+        cell_w = ((game_w - 52) / 2).to_i.clamp(108, 150)
+        san_w = cell_w >= 132 ? 64 : 54
+        Layout.new(board, game_w, chat_w, cell_w, san_w,
+          (content_h - 240).clamp(140, 620), (content_h - 130).clamp(160, 620), false)
+      else
+        # Board and game on top, the coach in a compact strip below with
+        # what is left of the window. The game column keeps its chrome
+        # spare: no engine line, the coach's note as one quiet line.
+        game_w = (vw - 176 - 320).clamp(280, 460)
+        board = {content_h - captured_room - 430, vw - 176 - game_w}.min.clamp(240, 720)
+        row_h = {board + 24, 330}.max
+        cell_w = ((game_w - 52) / 2).to_i.clamp(108, 150)
+        san_w = cell_w >= 132 ? 64 : 54
+        Layout.new(board, game_w, vw - 72, cell_w, san_w,
+          (row_h - 210).clamp(110, 560), (content_h - 16 - row_h - 76).clamp(90, 300), true)
+      end
+    end
+  end
+  # The coach's opening question, asked behind the scenes once the game
+  # has been judged.
+  SUMMARY_QUESTION = "Summarize this game for the player: how it went, where it turned (the key mistakes and the chances), and one thing worth working on. A few sentences."
+  # The depths the engine menu offers.
+  DEPTHS = [8, 10, 12, 14, 16, 18, 20]
+
+  def self.run(argv : Array(String)) : Nil
+    options = Docopt.docopt_config(USAGE, argv,
+      config_file_path: File.join(Coach.config_dir, "config.yml"),
+      env_prefix: "CHESSCLUB",
+      version: "chessclub #{VERSION}",
+      exit: false,
+      print_config_option: "--print-config")
+  rescue Docopt::ConfigExit
+    # --help, --version and --print-config have already printed.
+    return
+  rescue error : Docopt::DocoptExit
+    abort "#{error.message}\n\n#{USAGE}"
+  rescue error : Docopt::DocoptLanguageError
+    abort "chessclub: #{error.message}"
+  else
+    run_with(options)
+  end
+
+  # A numeric setting: the command line gives it as text, the settings
+  # file and the environment may give it as a number.
+  def self.int_setting(options : Docopt::ConfigOptions, key : String) : Int32
+    case value = options[key]?
+    when Int32   then value
+    when Int64   then value.to_i32
+    when Float64 then value.to_i32
+    when String  then value.to_i? || 0
+    else              0
+    end
+  end
+
+  private def self.run_with(options : Docopt::ConfigOptions) : Nil
+    if options.bool?("--list-pieces")
+      puts PieceSet.available.join("\n")
+      return
+    end
+
+    base_url = options.string?("--llm-base-url")
+    model = options.string?("--llm-model")
+    coach = if base_url && model
+              Coach::Config.new(base_url, model, options.string?("--llm-api-key"))
+            end
+
+    pieces = PieceSet.open(options.string?("--pieces") || PieceSet::BUNDLED)
+    depth = int_setting(options, "--depth")
+    user = options.string?("--user")
+    app = Cui::App.new(title: "Chessclub",
+      width: int_setting(options, "--width"), height: int_setting(options, "--height"),
+      min_width: 860, min_height: 560,
+      theme: LibCui::ThemeMode::Dark, accent: LibCui::Accent::Amber)
+    begin
+      if options.bool?("--demo") || options.string?("<pgn>")
+        game_text = options.bool?("--demo") ? DEMO_PGN : File.read(options.string("<pgn>"))
+        window = Window.new(Game.load(game_text), pieces, depth, coach)
+        app.run { |screen| window.frame(screen) }
+      elsif user
+        shell = Shell.new(user, pieces, depth, coach)
+        app.run { |screen| shell.frame(screen) }
+        shell.close
+      else
+        abort "no game to open: give a PGN file, --demo, or a chess.com user\n\n#{USAGE}"
+      end
+    ensure
+      app.close
+    end
+  rescue error : Pgn::Error
+    abort "chessclub: #{error.message}"
+  rescue error : ArgumentError
+    abort "chessclub: #{error.message}"
+  rescue error : File::NotFoundError
+    abort "chessclub: #{error.message}"
+  end
+
+  # The bar beside the board: how good the position is for white, as the
+  # part of it that is light, growing from below.
+  class EvalBar
+    WIDTH = 18
+    LIGHT = LibCui::Color.new(r: 245_u8, g: 245_u8, b: 240_u8, a: 255_u8)
+    DARK  = LibCui::Color.new(r: 70_u8, g: 68_u8, b: 64_u8, a: 255_u8)
+    LINE  = LibCui::Color.new(r: 255_u8, g: 255_u8, b: 255_u8, a: 255_u8)
+
+    PAINT : LibCui::PaintFn = ->(ui : Pointer(Void), rect : LibCui::Rect, user : Void*) {
+      bar = Box(EvalBar).unbox(user)
+      bar.paint(ui, rect)
+    }
+
+    # How much of the bar is light: half an even game, all of it a win.
+    @share : Float32 = 0.5_f32
+    property share
+    # The bar itself, as the paint callback gets it back.
+    @box : Void* = Pointer(Void).null
+
+    def box : Void*
+      @box
+    end
+
+    def initialize
+      @box = Box.box(self)
+    end
+
+    # Sets the bar from an evaluation, or to even without one.
+    def show(score : Score?) : Nil
+      self.share = score ? EvalBar.share_of(score) : 0.5_f32
+    end
+
+    def draw(screen : Cui::Frame, height : Number) : Nil
+      screen.canvas("eval-bar", WIDTH, height, PAINT, box)
+    end
+
+    # The share as lichess draws it: an eval in centipawns becomes odds
+    # through a sigmoid, so +1.00 is about 73% and +3.00 about 95%; a mate
+    # is all but won.
+    def self.share_of(score : Score) : Float32
+      if score.mate_in
+        return score.centipawns >= 0 ? 0.98_f32 : 0.02_f32
+      end
+
+      odds = 1.0_f64 / (1.0_f64 + 10.0_f64 ** (-score.centipawns / 400.0_f64))
+      odds.clamp(0.03, 0.97).to_f32
+    end
+
+    protected def paint(ui : Pointer(Void), rect : LibCui::Rect) : Nil
+      rounded = LibCui::Corners.new(tl: 6, tr: 6, br: 6, bl: 6)
+      LibCui.draw_rect(ui, rect, rounded, DARK)
+      light = LibCui::Rect.new(x: rect.x, y: rect.y + rect.h * (1.0_f32 - share), w: rect.w, h: rect.h * share)
+      LibCui.draw_rect_border(ui, light, rounded, LIGHT, LINE, 1.0_f32)
+    end
+  end
+
+  # One piece of the set, drawn on its own: the app's mark in the header.
+  class PieceMark
+    SIZE  = 30
+    PLAIN = LibCui::Color.new(r: 255_u8, g: 255_u8, b: 255_u8, a: 255_u8)
+
+    PAINT : LibCui::PaintFn = ->(ui : Pointer(Void), rect : LibCui::Rect, user : Void*) {
+      mark = Box(PieceMark).unbox(user)
+      mark.paint(ui, rect)
+    }
+
+    # The mark itself, as the paint callback gets it back.
+    @box : Void* = Pointer(Void).null
+
+    def box : Void*
+      @box
+    end
+
+    def initialize(@pieces : PieceSet, @piece : Piece)
+      @box = Box.box(self)
+    end
+
+    def draw(screen : Cui::Frame, size : Number = SIZE) : Nil
+      screen.canvas("piece-mark", size, size, PAINT, box)
+    end
+
+    protected def paint(ui : Pointer(Void), rect : LibCui::Rect) : Nil
+      texture = @pieces.image(@piece, ui, rect.w)
+      return if texture.nil? || texture.zero?
+
+      whole = LibCui::Rect.new(x: 0, y: 0, w: 1, h: 1)
+      LibCui.draw_image(ui, texture, rect, whole, LibCui::Corners.new, PLAIN)
+    end
+  end
+
+  # What is on screen: the games to pick from, and the one being
+  # reviewed, until the player goes back to the list.
+  class Shell
+    def initialize(@user : String, @pieces : PieceSet, @depth : Int32, @coach : Coach::Config?)
+      @picker = Picker.new(@user)
+    end
+
+    def frame(screen : Cui::Frame) : Nil
+      if review = @review
+        if review.frame(screen) == :back
+          review.close
+          @review = nil
+        end
+      elsif picker = @picker
+        if text = picker.frame(screen)
+          @review = Window.new(Game.load(text), @pieces, @depth, @coach, backable: true)
+        end
+      end
+    end
+
+    def close : Nil
+      @review.try(&.close)
+      @review = nil
+    end
+  end
+
+  # The coach's face: a little robot, drawn rather than fetched, so it
+  # exists even with no piece set or icon font to lean on.
+  class RobotFace
+    SIZE  = 28
+    SHELL = LibCui::Color.new(r: 245_u8, g: 158_u8, b: 11_u8, a: 255_u8)
+    DARK  = LibCui::Color.new(r: 34_u8, g: 30_u8, b: 24_u8, a: 255_u8)
+
+    PAINT : LibCui::PaintFn = ->(ui : Pointer(Void), rect : LibCui::Rect, user : Void*) {
+      face = Box(RobotFace).unbox(user)
+      face.paint(ui, rect)
+    }
+
+    @box : Void* = Pointer(Void).null
+
+    def box : Void*
+      @box
+    end
+
+    def initialize
+      @box = Box.box(self)
+    end
+
+    def draw(screen : Cui::Frame) : Nil
+      screen.canvas("robot-face", SIZE, SIZE, PAINT, box)
+    end
+
+    protected def paint(ui : Pointer(Void), rect : LibCui::Rect) : Nil
+      plain = LibCui::Corners.new
+      round = LibCui::Corners.new(tl: 5, tr: 5, br: 5, bl: 5)
+
+      # the antenna
+      LibCui.draw_rect(ui, LibCui::Rect.new(
+        x: rect.x + rect.w * 0.46, y: rect.y, w: rect.w * 0.08, h: rect.h * 0.22,
+      ), plain, SHELL)
+      LibCui.draw_rect(ui, LibCui::Rect.new(
+        x: rect.x + rect.w * 0.34, y: rect.y, w: rect.w * 0.32, h: rect.h * 0.12,
+      ), round, SHELL)
+
+      # the head, with a mouth slot and two eyes
+      LibCui.draw_rect(ui, LibCui::Rect.new(
+        x: rect.x + rect.w * 0.04, y: rect.y + rect.h * 0.18,
+        w: rect.w * 0.92, h: rect.h * 0.78,
+      ), LibCui::Corners.new(tl: 8, tr: 8, br: 8, bl: 8), SHELL)
+      eye_w = rect.w * 0.16
+      eye_h = rect.h * 0.22
+      eye_y = rect.y + rect.h * 0.40
+      LibCui.draw_rect(ui, LibCui::Rect.new(
+        x: rect.x + rect.w * 0.22, y: eye_y, w: eye_w, h: eye_h,
+      ), LibCui::Corners.new(tl: 2, tr: 2, br: 2, bl: 2), DARK)
+      LibCui.draw_rect(ui, LibCui::Rect.new(
+        x: rect.x + rect.w * 0.62, y: eye_y, w: eye_w, h: eye_h,
+      ), LibCui::Corners.new(tl: 2, tr: 2, br: 2, bl: 2), DARK)
+      LibCui.draw_rect(ui, LibCui::Rect.new(
+        x: rect.x + rect.w * 0.30, y: rect.y + rect.h * 0.72,
+        w: rect.w * 0.40, h: rect.h * 0.10,
+      ), LibCui::Corners.new(tl: 2, tr: 2, br: 2, bl: 2), DARK)
+    end
+  end
+
+  # The pieces one side has captured, drawn from the piece set.
+  class CapturedRow
+    SIZE = 22
+
+    PAINT : LibCui::PaintFn = ->(ui : Pointer(Void), rect : LibCui::Rect, user : Void*) {
+      row = Box(CapturedRow).unbox(user)
+      row.paint(ui, rect)
+    }
+
+    @box : Void* = Pointer(Void).null
+
+    # The pieces this row's side took from the opponent.
+    property kinds : Array(Kind) = [] of Kind
+
+    def box : Void*
+      @box
+    end
+
+    def initialize(@pieces : PieceSet, @side : Side)
+      @box = Box.box(self)
+    end
+
+    def draw(screen : Cui::Frame, width : Int32) : Nil
+      screen.canvas("captured-#{@side == Side::White ? "w" : "b"}", width, SIZE, PAINT, @box)
+    end
+
+    protected def paint(ui : Pointer(Void), rect : LibCui::Rect) : Nil
+      whole = LibCui::Rect.new(x: 0, y: 0, w: 1, h: 1)
+      plain = LibCui::Color.new(r: 255_u8, g: 255_u8, b: 255_u8, a: 255_u8)
+      @kinds.each_with_index do |kind, index|
+        piece = Piece.new(@side, kind)
+        texture = @pieces.image(piece, ui, SIZE.to_f32)
+        next if texture.nil? || texture.zero?
+
+        LibCui.draw_image(ui, texture, LibCui::Rect.new(
+          x: rect.x + index * (SIZE + 2), y: rect.y, w: SIZE, h: SIZE,
+        ), whole, LibCui::Corners.new, plain)
+      end
+    end
+  end
+
+  # One frame of the window: the evaluation bar and the board on the left,
+  # the game, as the engine judged it, in the middle, and the coach's
+  # place on the right.
+  class Window
+    @selected : Square? = nil
+    @shown_ply : Int32 = -1
+    @flight : Flight? = nil
+    @engine : Engine? = nil
+    @analyst : Analyst? = nil
+    @judgements : Hash(Int32, Judgement) = {} of Int32 => Judgement
+    @judged : Int32 = 0
+    # Why there is no analysis, when there is none.
+    @engine_note : String? = nil
+    @eval_bar = EvalBar.new
+    @mark : PieceMark
+    @robot : RobotFace
+    @captured_w : CapturedRow
+    @captured_b : CapturedRow
+    @material_lead : Int32 = 0
+    @initial_time : Float64? = nil
+    # The chat with the coach, when an endpoint for one is configured.
+    @coach : Coach?
+    # Why there is no coach, when there is none.
+    @coach_note : String? = nil
+    # The coach opened the conversation itself once.
+    @coach_seeded : Bool = false
+    # Whether a games list to go back to exists.
+    @backable : Bool = false
+    # The coach's one-line comment per move, asked for once the whole
+    # game has been judged, so stepping shows them without waiting.
+    @coach_comments : Hash(Int32, String) = {} of Int32 => String
+    # Follow the conversation: the last entry's place in the scroll, and
+    # whether to bring it to the top of the view.
+    @chat_last_top : Float64 = 0.0
+    @chat_follow : Bool = false
+    # What fits the window right now.
+    @layout : Layout
+    @chat_buffer : Bytes
+
+    def initialize(@game : Game, @pieces : PieceSet, @depth : Int32, coach : Coach::Config?, backable : Bool = false)
+      @layout = Layout.of(WINDOW_WIDTH, WINDOW_HEIGHT)
+      @mark = PieceMark.new(@pieces, Piece.from_fen('N'))
+      @robot = RobotFace.new
+      @captured_w = CapturedRow.new(@pieces, Side::White)
+      @captured_b = CapturedRow.new(@pieces, Side::Black)
+      @chat_buffer = Bytes.new(1024)
+      start_analysis(depth) if depth > 0
+      if coach
+        @coach = Coach.new(coach) { CoachContext.of(@game, (@analyst.try(&.verdicts) || {} of Int32 => Verdict), @judgements, @game.ply, @coach_comments) }
+      else
+        @coach_note = "no endpoint configured"
+      end
+      @backable = backable
+      open_the_conversation if @analyst.nil?
+    end
+
+    # Stops the engine, for when the game is left.
+    def close : Nil
+      @analyst = nil
+      @engine.try(&.close)
+      @engine = nil
+    end
+
+    private def start_analysis(depth : Int32) : Nil
+      engine = Engine.new
+      @engine = engine
+      analyst = Analyst.new(@game, engine, depth)
+      @analyst = analyst
+      analyst.start
+    rescue ex : Engine::Error
+      @engine_note = ex.message
+    end
+
+    def frame(screen : Cui::Frame) : Symbol
+      clicked : Square? = nil
+      back = false
+      viewport = screen.viewport_size
+      @layout = Layout.of(viewport.x.to_i, viewport.y.to_i)
+      poll_analysis(screen)
+      poll_coach(screen)
+
+      # The list follows the game: whenever the move on the board changes,
+      # the list is scrolled so that move is in view.
+      if @shown_ply != @game.ply
+        glide(@shown_ply, @game.ply)
+        row = @game.ply // 2
+        if @shown_ply >= 0
+          offset = {(row * MOVE_ROW_HEIGHT - MOVE_IN_VIEW).to_f32, 0_f32}.max
+          screen.scroll_to("moves", offset)
+        end
+        @shown_ply = @game.ply
+      end
+      @eval_bar.show(verdict.try &.score)
+
+      screen.column(pad: 0, gap: 0) do
+        back = draw_header(screen)
+        screen.separator
+        if @layout.narrow
+          screen.column(pad: 20, gap: 16) do
+            screen.row(gap: 16, align: 1) do
+              draw_board_card(screen) { clicked = draw_board(screen) }
+              draw_game_column(screen)
+            end
+            draw_chat(screen)
+          end
+        else
+          screen.row(pad: 20, gap: 16, align: 1) do
+            draw_board_card(screen) { clicked = draw_board(screen) }
+            draw_game_column(screen)
+            draw_chat(screen)
+          end
+        end
+      end
+
+      if clicked
+        click(clicked)
+      elsif screen.key_pressed?(LibCui::Key::Left)
+        @game.back
+      elsif screen.key_pressed?(LibCui::Key::Right)
+        @game.forward
+      elsif screen.key_pressed?(LibCui::Key::Home)
+        @game.to_start
+      elsif screen.key_pressed?(LibCui::Key::KeyEnd)
+        @game.to_end
+      end
+
+      back ? :back : :stay
+    end
+
+    # The board in its frame, with the evaluation bar beside it and the
+    # captured material under it.
+    private def draw_board_card(screen : Cui::Frame, &) : Nil
+      update_captured
+      screen.card(pad: 12) do
+        screen.column(gap: 6) do
+          screen.row(gap: 10) do
+            @eval_bar.draw(screen, @layout.board)
+            yield
+          end
+
+          # Who has taken what: the pieces are the opponent's own, so no
+          # label is needed; the leader shows the difference.
+          screen.row(gap: 8, align: 1) do
+            if @captured_w.kinds.present?
+              @captured_w.draw(screen, @captured_w.kinds.size * CapturedRow::SIZE + 8)
+              screen.text("+#{@material_lead}", nowrap: true,
+                color: screen.token_color(LibCui::Token::TextSecondary)) if @material_lead.positive?
+            end
+            screen.spacer
+            if @captured_b.kinds.present?
+              screen.text("+#{-@material_lead}", nowrap: true,
+                color: screen.token_color(LibCui::Token::TextSecondary)) if @material_lead.negative?
+              @captured_b.draw(screen, @captured_b.kinds.size * CapturedRow::SIZE + 8)
+            end
+          end
+        end
+      end
+    end
+
+    # What has been captured by now, from the moves played so far.
+    private def update_captured : Nil
+      by_white = [] of Kind
+      by_black = [] of Kind
+      (1..@game.ply).each do |ply|
+        move = @game.move_at(ply)
+        next unless move
+
+        if captured = move.captured
+          if Review.mover_of(ply).white?
+            by_white << captured
+          else
+            by_black << captured
+          end
+        end
+      end
+      by_white.sort_by! { |kind| Review::PIECE_VALUES[kind] }
+      by_black.sort_by! { |kind| Review::PIECE_VALUES[kind] }
+      @captured_w.kinds = by_white
+      @captured_b.kinds = by_black
+      @material_lead = by_white.sum { |kind| Review::PIECE_VALUES[kind] } -
+                       by_black.sum { |kind| Review::PIECE_VALUES[kind] }
+    end
+
+    # The game: its players, where it stands, and its moves. In the
+    # strip layout the column keeps its chrome spare: no engine line
+    # (the header badge says it), no outcome line.
+    private def draw_game_column(screen : Cui::Frame) : Nil
+      fixed_box(screen, LibCui::Dir::Column, @layout.game_w, gap: 8) do
+        screen.heading("#{@game.white} – #{@game.black}", 3)
+        draw_facts(screen)
+        draw_engine_line(screen) unless @layout.narrow
+        screen.card(pad_x: 10, pad_y: 8) do
+          draw_moves(screen)
+        end
+        draw_navigation(screen)
+        if text = @game.outcome
+          screen.text(text, color: screen.token_color(LibCui::Token::TextSecondary)) unless @layout.narrow
+        end
+      end
+    end
+
+    # Takes in whatever the engine has found, a position at a time, and
+    # judges the moves whose positions are rated. While it is still
+    # working, the window keeps asking for frames to ask again.
+    private def poll_analysis(screen : Cui::Frame) : Nil
+      analyst = @analyst
+      return unless analyst
+
+      begin
+        analyst.poll
+      rescue ex : Engine::Error
+        @analyst = nil
+        @engine.try &.close
+        @engine = nil
+        @engine_note = ex.message
+        return
+      end
+      screen.request_frames if analyst.running?
+      open_the_conversation if analyst.finished?
+
+      return if @judged == analyst.verdicts.size
+
+      @judged = analyst.verdicts.size
+      @judgements = Review.of(@game, analyst.verdicts)
+    end
+
+    # Takes in whatever answers the coach has finished; asks for a redraw
+    # when one arrives, so it shows without another event.
+    private def poll_coach(screen : Cui::Frame) : Nil
+      coach = @coach
+      return unless coach
+
+      # Keep drawing while an answer is on its way: nothing else may
+      # animate, and without frames the answer would never be taken in.
+      screen.request_frames if coach.thinking?
+
+      while coach.poll
+        @chat_follow = true
+        screen.request_frames
+      end
+
+      if comments = coach.poll_comments
+        @coach_comments = comments
+        screen.request_frames
+      end
+    end
+
+    # The coach opens the conversation itself, once the game has been
+    # judged: a summary is more useful to answer than to wait for.
+    private def open_the_conversation : Nil
+      return if @coach_seeded
+
+      coach = @coach
+      return unless coach
+      return if coach.thinking?
+      return unless coach.messages.empty?
+
+      @coach_seeded = true
+      summary = CoachContext.summary(@game, @judgements)
+      coach.seed(SUMMARY_QUESTION, summary)
+      coach.request_comments(summary)
+    end
+
+    # What the engine made of the position on the board.
+    private def verdict : Verdict?
+      @analyst.try &.verdicts[@game.ply]?
+    end
+
+    # A step of one move, forward or back, is shown as the piece gliding;
+    # a jump of more is not.
+    private def glide(from_ply : Int32, to_ply : Int32) : Nil
+      @flight = nil
+      return unless (to_ply - from_ply).abs == 1 && from_ply >= 0
+
+      move = @game.move_at(to_ply > from_ply ? to_ply : from_ply)
+      return unless move
+
+      backwards = to_ply < from_ply
+      piece = @game.position.piece_on(backwards ? move.from : move.to)
+      return unless piece
+
+      captured_kind = move.captured
+      captured = captured_kind ? Piece.new(piece.side.opposite, captured_kind) : nil
+      @flight = Flight.new(move, piece, backwards ? nil : captured, backwards, Time.instant)
+    end
+
+    private def draw_board(screen : Cui::Frame) : Square?
+      board = Board.new(@game.position.fen)
+      board.piece_set = @pieces
+      board.flight = @flight
+      board.last_move = @game.last_move.try { |move| {move.from, move.to} }
+      if from = @selected
+        board.selected = from
+        board.marks = @game.position.legal_moves.select { |move| move.from == from }.map(&.to)
+      elsif better = @judgements[@game.ply]?.try &.better?
+        # The engine's move is marked on the board, until something is selected.
+        board.hint = {better.from, better.to}
+      end
+      board.draw(screen, @layout.board)
+    end
+
+    # A click on the board: on a piece of the side to move, it selects it
+    # and marks where it can go; with a piece selected, on the square of
+    # one of its moves, it plays it, but only at the end of the game: a
+    # game being reviewed is stepped through, not changed.
+    private def click(square : Square) : Nil
+      position = @game.position
+      if from = @selected
+        if position.move(from, square)
+          if @game.ply == @game.size && (move = position.move(from, square))
+            @game.play(move)
+            @selected = nil
+          end
+          return
+        end
+      end
+
+      piece = position.piece_on(square)
+      @selected = piece && piece.side == position.side_to_move ? square : nil
+    end
+
+    # The bar across the top: the way back, the app's name and mark, and
+    # the engine. True when the player asked to go back to the list.
+    private def draw_header(screen : Cui::Frame) : Bool
+      back = false
+      screen.row(pad_left: 24, pad_right: 24, pad_top: 12, pad_bottom: 12, gap: 12) do
+        back = screen.icon_button(Cui::CUI_ICON_CHEVRON_LEFT, "Back to the games") if @backable
+        @mark.draw(screen)
+        screen.heading("Chessclub", 3)
+        screen.spacer
+        screen.spinner(16) if @analyst.try(&.running?)
+        draw_engine_badge(screen)
+        screen.badge("v#{VERSION}", tone: LibCui::Tone::Neutral)
+      end
+      back
+    end
+
+    # The engine control: pick a depth and the analysis starts over.
+    private def draw_engine_badge(screen : Cui::Frame) : Nil
+      if @engine_note
+        screen.badge("no engine", tone: LibCui::Tone::Warning)
+        return
+      end
+
+      screen.menu(@depth.zero? ? "engine off" : "Stockfish · depth #{@depth}") do
+        DEPTHS.each do |depth|
+          name = depth.zero? ? "engine off" : "depth #{depth}"
+          set_depth(depth) if screen.menu_item(name, checked: depth == @depth)
+        end
+      end
+    end
+
+    # Switches the engine to a new depth: the old analysis is dropped and
+    # the game is judged again from the first position.
+    private def set_depth(depth : Int32) : Nil
+      return if depth == @depth
+
+      @depth = depth
+      @analyst = nil
+      @engine.try(&.close)
+      @engine = nil
+      @engine_note = nil
+      @judgements = {} of Int32 => Judgement
+      @judged = 0
+      start_analysis(depth) unless depth.zero?
+    end
+
+    # The game, as numbers: the result, where it stands, who is better.
+    private def draw_facts(screen : Cui::Frame) : Nil
+      score = verdict.try &.score
+      tone = if score.nil? || score.centipawns == 0
+               LibCui::Tone::Neutral
+             else
+               score.centipawns > 0 ? LibCui::Tone::Teal : LibCui::Tone::Rose
+             end
+      screen.row(gap: 8) do
+        screen.badge(@game.result.empty? ? "playing" : @game.result, solid: true)
+        screen.badge("move #{@game.ply} of #{@game.size}")
+        screen.badge(score.try(&.to_s) || "…", tone: tone)
+        if label = @game.time_control_label
+          screen.badge(label)
+        end
+      end
+    end
+
+    # What the engine is doing, in a line.
+    private def draw_engine_line(screen : Cui::Frame) : Nil
+      analyst = @analyst
+      if analyst && analyst.running?
+        screen.row(gap: 8) do
+          screen.spinner(14)
+          screen.text("judging move #{analyst.verdicts.size + 1} of #{analyst.total + 1}",
+            nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
+        end
+      elsif note = @engine_note
+        screen.alert("The engine is off", note, tone: LibCui::Tone::Warning)
+      elsif analyst
+        screen.text("Stockfish judged #{analyst.verdicts.size} positions at depth #{@depth}.",
+          color: screen.token_color(LibCui::Token::TextMuted))
+      end
+    end
+
+    private def draw_moves(screen : Cui::Frame) : Nil
+      screen.scroll(id: "moves", height: @layout.moves_h) do
+        # The labels: which column is whose, and the move numbers.
+        screen.row(gap: 8) do
+          fixed_box(screen, LibCui::Dir::Row, 26, gap: 0) do
+            screen.text("#", nowrap: true, size: 12,
+              color: screen.token_color(LibCui::Token::TextMuted))
+          end
+          {"White", "Black"}.each do |side|
+            fixed_box(screen, LibCui::Dir::Row, @layout.cell_w, gap: 0) do
+              screen.text(side, nowrap: true, size: 12,
+                color: screen.token_color(LibCui::Token::TextMuted))
+            end
+          end
+        end
+
+        # A timed game carries the clock left after each move under it,
+        # which needs a taller row.
+        # A timed game carries the clock left after each move under it,
+        # with a bar that drains as the clock does: a taller row.
+        row_height = @game.clocks.present? ? 56 : MOVE_ROW_HEIGHT
+        ((@game.size + 1) // 2).times do |index|
+          # Every row the same height, whatever it carries — a badge chip
+          # is taller than a line of text — and every other one tinted.
+          screen.row(gap: 8, height: row_height,
+            background_color: index.even? ? screen.token_color(LibCui::Token::SurfaceMuted) : nil) do
+            fixed_box(screen, LibCui::Dir::Row, 26, gap: 0) do
+              screen.text("#{index + 1}.", nowrap: true)
+            end
+            [index * 2 + 1, index * 2 + 2].each do |ply|
+              next if ply > @game.size
+
+              # Every move sits in a cell of the same width, so the second
+              # column lines up however long the moves of the first are, and
+              # before the engine has marked anything. Inside the cell, the
+              # move, its mark and its evaluation each keep a slot of their
+              # own, so all four numbers of a row sit in columns.
+              fixed_box(screen, LibCui::Dir::Row, @layout.cell_w, gap: 6) do
+                fixed_box(screen, LibCui::Dir::Column, @layout.san_w, gap: 2) do
+                  screen.row do
+                    variant = ply == @game.ply ? LibCui::ButtonVariant::Primary : LibCui::ButtonVariant::Ghost
+                    # CUI knows a button by its text, so the move's number is put
+                    # after "###": shown is what precedes it, and two moves written
+                    # alike (Nf6 twice in a game) stay two buttons.
+                    @game.goto(ply) if screen.button("#{@game.moves[ply - 1]}###move-#{ply}", variant: variant)
+                  end
+                  if clock = @game.clock_at(ply)
+                    screen.text(clock_text(clock), nowrap: true, size: 11,
+                      color: screen.token_color(LibCui::Token::TextMuted))
+                    fraction = (clock / initial_time).clamp(0.0, 1.0)
+                    bar_w = (@layout.san_w.to_f32 * fraction).clamp(4.0, @layout.san_w.to_f32)
+                    fixed_box(screen, LibCui::Dir::Row, bar_w, gap: 0, height: 5,
+                      background_color: time_color(fraction), radius: 2.0_f32) do
+                    end
+                  end
+                end
+                draw_mark(screen, ply)
+              end
+            end
+          end
+        end
+      end
+    end
+
+    # A box of a fixed width, laid out in one direction: a move's cell, a
+    # whole column of the window. `height` pins the box's height too. The
+    # alignment stays CUI's default — for a row that centers the content
+    # vertically, which is what a slot in a fixed-height row wants, and
+    # for a column it stretches children across the width, which the
+    # chat's input row lives on. (align only ever touches the cross axis:
+    # a row's children are laid left to right regardless.)
+    private def fixed_box(screen : Cui::Frame, direction : LibCui::Dir, width : Number, gap : Number,
+                          height : Number? = nil, background_color : LibCui::Color? = nil,
+                          radius : Float32? = nil, &) : Nil
+      opts = LibCui::Box.new
+      opts.dir = direction.value
+      opts.gap = gap.to_f32
+      opts.width.kind = 2 # CUI_SIZE_FIXED
+      opts.width.value = width.to_f32
+      if height
+        opts.height.kind = 2 # CUI_SIZE_FIXED
+        opts.height.value = height.to_f32
+      end
+      if background_color
+        opts.bg = background_color
+        opts.radius = radius if radius
+      end
+      LibCui.box_begin(screen.ui, pointerof(opts))
+      begin
+        yield
+      ensure
+        LibCui.box_end(screen.ui)
+      end
+    end
+
+    # How the engine judged a move: its evaluation, then its mark, each in
+    # a slot of a fixed width. The mark's slot is there even when the mark
+    # is not, so the numbers of every row and column line up.
+    private def draw_mark(screen : Cui::Frame, ply : Int32) : Nil
+      judgement = @judgements[ply]?
+
+      evaluation = if judgement
+                     judgement.after.to_s
+                   elsif @analyst && verdict_for(ply)
+                     verdict_for(ply).try &.score.to_s
+                   end
+      width = (@layout.cell_w - @layout.san_w - 30 - 12).clamp(26, 64)
+      fixed_box(screen, LibCui::Dir::Row, width, gap: 0) do
+        if evaluation
+          screen.text(evaluation, nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
+        end
+      end
+
+      fixed_box(screen, LibCui::Dir::Row, 30, gap: 0) do
+        if judgement
+          screen.badge(judgement.label.mark, tone: tone_of(judgement.label),
+            min_width: 30, small: true)
+        end
+      end
+    end
+
+    private def verdict_for(ply : Int32) : Verdict?
+      @analyst.try &.verdicts[ply]?
+    end
+
+    private def tone_of(label : Label) : LibCui::Tone
+      case label
+      when .brilliant?  then LibCui::Tone::Teal
+      when .great?      then LibCui::Tone::Success
+      when .best?       then LibCui::Tone::Success
+      when .excellent?  then LibCui::Tone::Info
+      when .miss?       then LibCui::Tone::Rose
+      when .inaccuracy? then LibCui::Tone::Warning
+      when .mistake?    then LibCui::Tone::Rose
+      when .blunder?    then LibCui::Tone::Danger
+      else                   LibCui::Tone::Neutral
+      end
+    end
+
+    private def draw_navigation(screen : Cui::Frame) : Nil
+      screen.row(gap: 4) do
+        @game.to_start if screen.icon_button(Cui::CUI_ICON_SKIP_BACK, "To the start")
+        @game.back if screen.icon_button(Cui::CUI_ICON_CHEVRON_LEFT, "Back a move")
+        @game.forward if screen.icon_button(Cui::CUI_ICON_CHEVRON_RIGHT, "Forward a move")
+        @game.to_end if screen.icon_button(Cui::CUI_ICON_SKIP_FORWARD, "To the end")
+        screen.spacer
+        screen.text("step with", nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
+        screen.kbd("← →")
+      end
+    end
+
+    # What the engine thought of the move on the board: a coloured note
+    # for a move worth regretting, a quiet line for the rest.
+    # The coach's remark on the move on the board: the pre-cooked comment
+    # What the coach says about the move on the board, for the word
+    # balloon: its own comment when there is one, the verdict otherwise,
+    # and a greeting on the starting position.
+    private def balloon_text : {String, Bool}?
+      if comment = @coach_comments[@game.ply]?
+        return {comment, true}
+      end
+
+      judgement = @judgements[@game.ply]?
+      if judgement.nil?
+        return {"Let's go through this game together — step through the moves, or ask me anything.", false} if @game.ply.zero?
+
+        return
+      end
+
+      san = @game.moves[judgement.ply - 1]
+      line = "#{san}: #{judgement.label.label_name}"
+      line += " — gave up #{"%.1f" % judgement.loss} pawns; better was #{judgement.best_san}" if judgement.better?
+      {line, false}
+    end
+
+    private def draw_balloon(screen : Cui::Frame) : Nil
+      if entry = balloon_text
+        content, markdown = entry
+        if markdown
+          screen.markdown("coach-balloon", content)
+        else
+          screen.text(content, color: screen.token_color(LibCui::Token::TextSecondary))
+        end
+        return
+      end
+
+      if @coach.try(&.thinking?)
+        screen.row(gap: 8) do
+          screen.spinner(12)
+          screen.text("reading the game…", nowrap: true,
+            color: screen.token_color(LibCui::Token::TextMuted))
+        end
+      end
+    end
+
+    # The coach's column: the conversation so far, and where to ask.
+    private def draw_chat(screen : Cui::Frame) : Nil
+      fixed_box(screen, LibCui::Dir::Column, @layout.chat_w, gap: 10) do
+        screen.row(gap: 10, align: 1) do
+          @robot.draw(screen)
+          fixed_box(screen, LibCui::Dir::Column, @layout.chat_w - 38, gap: 0) do
+            screen.card(pad_x: 12, pad_y: 9) do
+              draw_balloon(screen)
+            end
+          end
+        end
+        screen.card(pad: 12) do
+          screen.scroll(id: "chat", height: @layout.chat_h) do
+            coach = @coach
+            messages = coach.try &.messages
+            if messages && !messages.empty?
+              coach.try { draw_messages(screen, messages) }
+            else
+              draw_chat_placeholder(screen)
+            end
+          end
+        end
+        draw_chat_input(screen)
+      end
+    end
+
+    private def draw_messages(screen : Cui::Frame, messages : Array(Coach::ChatMessage)) : Nil
+      fixed_box(screen, LibCui::Dir::Column, @layout.chat_w - 24, gap: 12) do
+        messages.each_with_index do |message, index|
+          # Where the last entry starts, in content coordinates: the
+          # bottom of whatever came before it, plus the gap between
+          # entries. Rectangles are in screen coordinates, so the scroll's
+          # own offset has to come back on.
+          if index == messages.size - 1 && index > 0
+            previous = screen.last_rect
+            @chat_last_top = (previous.y + previous.h + 12 + screen.scroll_offset("chat")).to_f64
+          end
+          if message.role == "user"
+            screen.text(message.content, color: screen.token_color(LibCui::Token::TextSecondary))
+          elsif message.role == "error"
+            screen.text(message.content, color: screen.token_color(LibCui::Token::Warning))
+          else
+            screen.markdown("coach-#{index}", message.content)
+          end
+        end
+        if @coach.try(&.thinking?)
+          screen.row(gap: 8) do
+            screen.spinner(14)
+            screen.text("thinking…", nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
+          end
+        end
+      end
+
+      # Asked or answered: bring the newest entry's top to the top of the
+      # view, so a long reply starts where the reader is looking.
+      if @chat_follow
+        screen.scroll_to("chat", messages.size > 1 ? @chat_last_top : 0.0)
+        @chat_follow = false
+      end
+    end
+
+    private def draw_chat_placeholder(screen : Cui::Frame) : Nil
+      if @coach
+        fixed_box(screen, LibCui::Dir::Column, @layout.chat_w - 24, gap: 10, height: @layout.chat_h - 24) do
+          if @coach.try(&.thinking?)
+            screen.spacer
+            screen.row(gap: 8) do
+              screen.spinner(14)
+              screen.text("thinking…", nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
+            end
+            screen.spacer
+          else
+            screen.spacer
+            screen.icon(Cui::CUI_ICON_MESSAGE_SQUARE, 26)
+            screen.text("Ask the coach about this position.")
+            screen.text("It sees the board, the engine's verdicts and its lines — ask why a move was bad, or what to play instead.",
+              color: screen.token_color(LibCui::Token::TextMuted))
+            screen.spacer
+          end
+        end
+      else
+        fixed_box(screen, LibCui::Dir::Column, @layout.chat_w - 24, gap: 10, height: @layout.chat_h - 24) do
+          screen.spacer
+          screen.icon(Cui::CUI_ICON_MESSAGE_SQUARE, 26)
+          screen.text("The coach is off.")
+          screen.text("#{@coach_note || "no endpoint configured"}: set --llm-base-url and --llm-model (see --help), in ~/.config/chessclub/config.yml or the environment.",
+            color: screen.token_color(LibCui::Token::TextMuted))
+          screen.spacer
+        end
+      end
+    end
+
+    private def draw_chat_input(screen : Cui::Frame) : Nil
+      coach = @coach
+      if coach
+        screen.row(gap: 6) do
+          result = screen.text_input("chat-input", @chat_buffer, "Ask about this move…", grow: true)
+          clicked = screen.icon_button(Cui::CUI_ICON_SEND, "Send")
+          if (result.submitted? || clicked) && !coach.thinking?
+            length = @chat_buffer.index(0_u8) || @chat_buffer.size
+            coach.ask(String.new(@chat_buffer[0, length]))
+            @chat_buffer.fill(0_u8)
+            @chat_follow = true
+          end
+        end
+        screen.text(chat_note, nowrap: true,
+          color: screen.token_color(LibCui::Token::TextMuted)) unless @layout.narrow
+      else
+        screen.row(gap: 6) do
+          screen.text_input("chat-input", @chat_buffer, "Ask about this move…", disabled: true, grow: true)
+          screen.icon_button(Cui::CUI_ICON_SEND, "Send (the coach is off)", disabled: true)
+        end
+      end
+    end
+
+    # What the next question will be about.
+    # The time the game started with: the control's base, or the largest
+    # clock any move was left with when the control is unknown.
+    private def initial_time : Float64
+      cached = @initial_time
+      return cached if cached
+
+      computed = if (control = @game.time_control) && (match = control.match(/^\d+\+/))
+                   match[0].split("+")[0].to_i.to_f
+                 else
+                   @game.clocks.compact_map { |clock| clock }.max? || 1.0
+                 end
+      @initial_time = computed.clamp(1.0, 7200.0)
+    end
+
+    # A bar that starts white and reddens as the clock drains.
+    private def time_color(fraction : Float64) : LibCui::Color
+      gone = 1.0 - fraction
+      LibCui::Color.new(
+        r: (245 + (200 - 245) * gone).to_i.clamp(0, 255).to_u8,
+        g: (245 + (60 - 245) * gone).to_i.clamp(0, 255).to_u8,
+        b: (240 + (50 - 240) * gone).to_i.clamp(0, 255).to_u8,
+        a: 255_u8,
+      )
+    end
+
+    # A clock as the player reads it: m:ss, with hours when they matter.
+    private def clock_text(seconds : Float64) : String
+      total = seconds.to_i
+      hours = total // 3600
+      minutes = (total % 3600) // 60
+      secs = total % 60
+      if hours >= 1
+        "#{hours}:#{sprintf("%02d", minutes)}:#{sprintf("%02d", secs)}"
+      else
+        "#{minutes}:#{sprintf("%02d", secs)}"
+      end
+    end
+
+    # What the coach will see if the player asks something now.
+    private def chat_note : String
+      what = if (judgement = @judgements[@game.ply]?) && @game.ply > 0
+               "move #{@game.ply}: #{@game.moves[@game.ply - 1]} — #{judgement.label.label_name}"
+             elsif @game.ply == 0
+               "the starting position"
+             else
+               "move #{@game.ply}: #{@game.moves[@game.ply - 1]}"
+             end
+      "The coach sees #{what}"
+    end
+  end
+end
+
+Chessclub.run(ARGV)

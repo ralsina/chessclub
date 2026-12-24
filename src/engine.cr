@@ -1,0 +1,484 @@
+require "./game"
+require "process"
+
+module Chessclub
+  # An evaluation from white's point of view: positive is good for white.
+  # When `mate_in` is set, one side mates in that many moves, and the sign
+  # of `centipawns` says which (a mate in 0 is the side to move being
+  # mated already, a checkmate).
+  record Score, centipawns : Int32, mate_in : Int32? = nil do
+    # What a mate counts as in pawns, less the further away it is, so that
+    # a nearer mate is worth more than a farther one and losing a mate
+    # reads as a big loss.
+    MATE_PAWNS = 20.0
+
+    # A mate in `moves`, as the engine states it: for the side to move when
+    # positive, against it when zero or negative.
+    def self.mate(moves : Int32) : Score
+      new(moves > 0 ? 10_000 : -10_000, moves.abs)
+    end
+
+    def pawns : Float64
+      if moves = mate_in
+        ahead = MATE_PAWNS - moves * 0.05
+        centipawns >= 0 ? ahead : -ahead
+      else
+        centipawns / 100.0
+      end
+    end
+
+    # The position as expected points, 0..1: 1 is winning, 0.5 even, 0
+    # lost — the scale chess.com grades moves on. A mated position is 0,
+    # a mating one 1; anything else goes through a logistic curve.
+    def expected : Float64
+      if mate_in
+        return centipawns >= 0 ? 1.0 : 0.0
+      end
+
+      odds = 1.0 / (1.0 + 10.0 ** (-centipawns / 400.0))
+      odds.clamp(0.005, 0.995)
+    end
+
+    # From the point of view of `side`.
+    def for(side : Side) : Score
+      side.white? ? self : flipped
+    end
+
+    def flipped : Score
+      Score.new(-centipawns, mate_in)
+    end
+
+    # As shown next to a board: "+1.25", "-0.40", "M5" (white mates in 5),
+    # "M-3" (black mates in 3).
+    def to_s(io : IO) : Nil
+      if moves = mate_in
+        io << (centipawns >= 0 ? "M" : "M-") << moves
+      else
+        pawns = (centipawns / 100.0).abs
+        io << (centipawns >= 0 ? "+" : "-") << ("%.2f" % pawns)
+      end
+    end
+  end
+
+  # One line of the engine's thinking: the move it starts with, the moves
+  # it expects to follow, and how it rates the outcome for white.
+  record Line, move : String, pv : Array(String), score : Score, depth : Int32
+
+  # A finished evaluation of a position: how good it is for white, and the
+  # engine's lines of play from it, the best first.
+  record Evaluation, score : Score, lines : Array(Line)
+
+  # Stockfish (or any UCI engine), asked to evaluate positions one at a
+  # time. The engine works in a process of its own; #poll takes in whatever
+  # it has printed so far and never waits, so a window can call it on each
+  # frame without freezing on a long search.
+  class Engine
+    class Error < Exception
+    end
+
+    getter path : String
+
+    @process : Process
+    @input : IO
+    @output : IO::FileDescriptor
+    @pending : String
+    @lines : Hash(Int32, Line)
+    # The rating of a position with no line of play (a checkmate), if any.
+    @bare_score : Score?
+    @white_to_move : Bool
+
+    # Where the engine is: $CHESSCLUB_STOCKFISH, or `stockfish` on the path.
+    def self.locate : String
+      ENV["CHESSCLUB_STOCKFISH"]? || Process.find_executable("stockfish") ||
+        raise Error.new("no stockfish found: install it, or set CHESSCLUB_STOCKFISH to where it is")
+    end
+
+    # `multipv` is how many different first moves the engine rates in each
+    # position, the best first. `command` is the engine to run, which may
+    # carry arguments after it.
+    #
+    # The engine gets one core: asked for a depth, Stockfish with more
+    # threads searches many times more nodes to get there, and takes
+    # longer, not less.
+    def initialize(command : String = Engine.locate, multipv : Int32 = 3, threads : Int32 = 1)
+      unless Process.find_executable(command.split(' ').first)
+        raise Error.new("cannot run #{command}: it is not there")
+      end
+
+      @path = command
+      @process = begin
+        Process.new(command, shell: true, input: :pipe, output: :pipe, error: :close)
+      rescue ex : File::NotFoundError
+        raise Error.new("cannot run #{command}: #{ex.message}")
+      end
+      @input = @process.input.as(IO)
+      @output = @process.output.as(IO::FileDescriptor)
+      make_non_blocking(@output.fd)
+      @pending = String.new
+      @lines = {} of Int32 => Line
+      @white_to_move = true
+      send("uci")
+      send("setoption name Threads value #{threads}")
+      send("setoption name MultiPV value #{multipv}")
+      send("isready")
+    end
+
+    # Starts rating `fen`, searching `depth` plies deep.
+    def evaluate(fen : String, depth : Int32) : Nil
+      @lines.clear
+      @bare_score = nil
+      @white_to_move = fen.split(' ')[1]? == "w"
+      send("position fen #{fen}")
+      send("go depth #{depth}")
+    end
+
+    # Takes in what the engine has printed. Returns the finished
+    # evaluation (with no lines where there is no move, as in a checkmate),
+    # or nil while it is still thinking.
+    def poll : Evaluation?
+      return unless read_output
+
+      lines = @lines.keys.sort!.map { |index| @lines[index] }
+      Evaluation.new(lines.first?.try(&.score) || @bare_score || Score.new(0), lines)
+    end
+
+    def close : Nil
+      send("quit")
+      @process.wait
+    rescue IO::Error
+      @process.terminate
+      @process.wait
+    end
+
+    private def send(command : String) : Nil
+      @input << command << '\n'
+      @input.flush
+    end
+
+    # Reads the engine's output up to the end of the evaluation; true once
+    # it has printed its choice of move.
+    private def read_output : Bool
+      loop do
+        chunk = read_available
+        if chunk.nil?
+          # Nothing to read for now, unless the engine is gone: then it
+          # never will, and waiting for it would never end.
+          raise Error.new("the engine stopped (#{@path})") unless @process.exists?
+
+          return false
+        end
+
+        @pending += chunk
+        while newline = @pending.index('\n')
+          line = @pending[0...newline].strip
+          @pending = @pending[(newline + 1)..]
+          return true if take(line)
+        end
+        return false if chunk.bytesize < CHUNK
+      end
+    end
+
+    CHUNK = 4096
+
+    # What the engine has printed and nothing more: nil when it is nothing
+    # yet. (IO#read waits for something to arrive, even on a pipe marked
+    # non-blocking; this does not.)
+    private def read_available : String?
+      buffer = Bytes.new(CHUNK)
+      count = LibC.read(@output.fd, buffer.to_unsafe, buffer.bytesize)
+      return if count < 0 && (Errno.value == Errno::EAGAIN || Errno.value == Errno::EWOULDBLOCK)
+      raise IO::Error.new("reading from #{@path}: #{Errno.value.message}") if count < 0
+
+      String.new(buffer[0, count])
+    end
+
+    private def make_non_blocking(fd : Int32) : Nil
+      flags = LibC.fcntl(fd, LibC::F_GETFL)
+      LibC.fcntl(fd, LibC::F_SETFL, flags | LibC::O_NONBLOCK)
+    end
+
+    # Takes one line of output; true when it is the end of the evaluation.
+    private def take(line : String) : Bool
+      take_info(line) if line.starts_with?("info ")
+      line.starts_with?("bestmove")
+    end
+
+    private def take_info(line : String) : Nil
+      words = line.split
+      return unless words.includes?("score")
+      # A score the search has only bounded, from below or above, is not a
+      # rating yet.
+      return if words.includes?("lowerbound") || words.includes?("upperbound")
+
+      score_at = words.index("score") || return
+      score = take_score(words, score_at + 1)
+      return unless score
+
+      if pv_at = words.index("pv")
+        pv = words[(pv_at + 1)..]
+        return if pv.empty?
+      else
+        @bare_score = score.for(@white_to_move ? Side::White : Side::Black)
+        return
+      end
+      depth = words.index("depth").try { |position| words[position + 1]?.try &.to_i32? } || 0
+      index = words.index("multipv").try { |position| words[position + 1]?.try &.to_i32? } || 1
+
+      # UCI rates a position for the side to move; the app keeps white's view.
+      @lines[index] = Line.new(pv.first, pv, score.for(@white_to_move ? Side::White : Side::Black), depth)
+    end
+
+    private def take_score(words : Array(String), at : Int32) : Score?
+      kind = words[at]?
+      amount = words[at + 1]?.try &.to_i32?
+      return unless amount
+
+      case kind
+      when "cp"   then Score.new(amount)
+      when "mate" then Score.mate(amount)
+      end
+    end
+  end
+
+  # What the engine made of one position of the game: its rating, and the
+  # best move in it.
+  record Verdict, ply : Int32, score : Score, best : Move?, best_san : String?, alternatives : Array(Line)
+
+  # Has the engine rate every position of a game, from the first to the
+  # last, one at a time: #start begins and #poll takes the next result in.
+  class Analyst
+    getter total : Int32
+    getter verdicts = {} of Int32 => Verdict
+
+    def initialize(@game : Game, @engine : Engine, @depth : Int32)
+      @total = game.size
+      @position = Position.new(game.start_fen)
+      @ply = 0
+    end
+
+    def started? : Bool
+      @started == true
+    end
+
+    def running? : Bool
+      started? && !finished?
+    end
+
+    # True once every position has been rated.
+    def finished? : Bool
+      @finished == true
+    end
+
+    def start : Nil
+      return if started?
+
+      @started = true
+      @engine.evaluate(@position.fen, @depth)
+    end
+
+    def poll : Nil
+      return unless running?
+      return unless evaluation = @engine.poll
+
+      record(@ply, evaluation)
+      if @ply < @total && (move = @game.move_at(@ply + 1))
+        @position.play(move)
+        @ply += 1
+        @engine.evaluate(@position.fen, @depth)
+      else
+        @finished = true
+      end
+    end
+
+    private def record(ply : Int32, evaluation : Evaluation) : Nil
+      best = evaluation.lines.first?.try { |line| move_in_position(line) }
+      verdicts[ply] = Verdict.new(ply, evaluation.score, best, best.try { |move| San.of(@position, move) }, evaluation.lines)
+    end
+
+    # The move a line of the engine starts with, in the position being rated.
+    private def move_in_position(line : Line) : Move?
+      @position.from_uci(line.move)
+    end
+  end
+
+  # The moves, graded the way chess.com's review grades them: buckets by
+  # expected points lost, plus the rule-based ones (Great, Brilliant,
+  # Miss) on top.
+  enum Label
+    Brilliant
+    Great
+    Best
+    Excellent
+    Good
+    Miss
+    Inaccuracy
+    Mistake
+    Blunder
+
+    # The mark in the move list, in the style of the standard annotation
+    # symbols.
+    def mark : String
+      case self
+      when Brilliant  then "!!"
+      when Great      then "!"
+      when Best       then "★"
+      when Excellent  then "!"
+      when Good       then "✓"
+      when Miss       then "✗"
+      when Inaccuracy then "?!"
+      when Mistake    then "?"
+      when Blunder    then "??"
+      else                 ""
+      end
+    end
+
+    def label_name : String
+      to_s.downcase
+    end
+  end
+
+  # What the engine thought of one move of the game: how much it gave up
+  # compared with what it rated the position before it, and what it would
+  # have played instead.
+  record Judgement, ply : Int32, move : Move, before : Score, after : Score, loss : Float64,
+    best : Move?, best_san : String?, label : Label do
+    # The better move, when there is one worth pointing at.
+    def better? : Move?
+      best if label.in?(Label::Miss, Label::Inaccuracy, Label::Mistake, Label::Blunder) && best
+    end
+
+    def to_s(io : IO) : Nil
+      io << label.label_name << " (" << ("%.2f" % loss) << ")"
+    end
+  end
+
+  # Turns the engine's ratings of a game's positions into a judgement of
+  # each of its moves, on chess.com's scale: buckets by expected points
+  # lost (Best 0, Excellent 0.02, Good 0.05, Inaccuracy 0.10, Mistake
+  # 0.20, Blunder past that), with the rule-based grades on top — Great
+  # for the only good move or a decisive swing, Brilliant for a good
+  # piece sacrifice, Miss for failing to punish a winning position.
+  module Review
+    # The buckets, as expected points lost.
+    EXCELLENT  = 0.02
+    GOOD       = 0.05
+    INACCURACY = 0.10
+    MISTAKE    = 0.20
+    # How much worse the engine's second line must be, in expected
+    # points, for its best move to count as the only good one.
+    ONLY_GOOD_GAP = 0.20
+    # From here on the mover was winning; failing to keep it is a Miss.
+    WINNING = 0.70
+
+    # A judgement for each move whose position before and after are both
+    # rated, by move number. The position walks forward alongside, so the
+    # special grades can look at the actual board.
+    def self.of(game : Game, verdicts : Hash(Int32, Verdict)) : Hash(Int32, Judgement)
+      judgements = {} of Int32 => Judgement
+      position = Position.new(game.start_fen)
+      (1..game.size).each do |ply|
+        before = verdicts[ply - 1]?
+        after = verdicts[ply]?
+        move = game.move_at(ply)
+        next unless before && after && move
+
+        judgements[ply] = judge(move, before, after, ply, position)
+        position.play(move)
+      end
+      judgements
+    end
+
+    def self.judge(move : Move, before : Verdict, after : Verdict, ply : Int32,
+                   position : Position) : Judgement
+      mover = mover_of(ply)
+      loss = before.score.for(mover).pawns - after.score.for(mover).pawns
+      was_best = before.best == move
+      only_good = only_good_move?(before, mover)
+      ep_before = before.score.for(mover).expected
+      ep_after = after.score.for(mover).expected
+      top = before.alternatives.first?.try(&.score.for(mover).expected) || ep_before
+      pv = before.alternatives.first?.try(&.pv) || [] of String
+      # "Best" covers the engine's own choice and anything as good as it:
+      # every move that delivers a mate there is one of the best.
+      near_best = was_best || ep_after >= top - 0.01
+      label = classify(ep_before - ep_after, near_best, only_good,
+        sacrifice?(position, move, pv), ep_before, ep_after)
+      Judgement.new(ply, move, before.score, after.score, loss, before.best, before.best_san, label)
+    end
+
+    def self.classify(ep_loss : Float64, near_best : Bool, only_good : Bool,
+                      sacrifice : Bool, ep_before : Float64, ep_after : Float64) : Label
+      if ep_loss <= EXCELLENT || near_best
+        # The rule-based grades: the only good move or a decisive swing is
+        # Great, and a good sacrifice on top of that is Brilliant.
+        special(ep_loss, only_good, sacrifice, ep_before, ep_after) ||
+          (near_best ? Label::Best : Label::Excellent)
+      elsif ep_before >= WINNING && ep_loss >= INACCURACY
+        # The mover was winning and let it slip: a Miss, whatever the
+        # plain bucket would have called it.
+        Label::Miss
+      else
+        bucket(ep_loss)
+      end
+    end
+
+    private def self.special(ep_loss : Float64, only_good : Bool, sacrifice : Bool,
+                             ep_before : Float64, ep_after : Float64) : Label?
+      return unless ep_loss <= EXCELLENT
+
+      swing = (ep_before <= 0.50 && ep_after >= 0.65) ||
+              (ep_before <= 0.35 && ep_after >= 0.50)
+      return unless only_good || swing
+
+      return Label::Brilliant if sacrifice && ep_before <= 0.85 && ep_after >= 0.50
+
+      Label::Great
+    end
+
+    # The plain buckets by expected points lost.
+    private def self.bucket(ep_loss : Float64) : Label
+      return Label::Good if ep_loss <= GOOD
+      return Label::Inaccuracy if ep_loss <= INACCURACY
+      return Label::Mistake if ep_loss <= MISTAKE
+
+      Label::Blunder
+    end
+
+    # True when the engine's second line is clearly worse than its first:
+    # its best move was the only good one.
+    def self.only_good_move?(before : Verdict, mover : Side) : Bool
+      lines = before.alternatives
+      return false unless lines.size >= 2
+
+      lines.first.score.for(mover).expected - lines[1].score.for(mover).expected >= ONLY_GOOD_GAP
+    end
+
+    # A good piece sacrifice: the move gives up material worth at least a
+    # pawn over what it captures, and the engine's own best line has the
+    # opponent taking the moved piece. An approximation of chess.com's
+    # "good sacrifice", which their model judges more deeply.
+    def self.sacrifice?(position : Position, move : Move, pv : Array(String)) : Bool
+      gained = move.captured.try { |kind| PIECE_VALUES[kind] } || 0
+      at_risk = PIECE_VALUES[move.piece] - gained
+      return false unless at_risk >= 1
+      return false unless pv.size >= 2
+
+      # The reply is looked up after the move, on the board as it will be.
+      position.play(move)
+      reply = pv[1].try { |uci| position.from_uci(uci) }
+      position.undo
+      return false unless reply
+
+      reply.to == move.to && reply.captured == move.piece
+    end
+
+    PIECE_VALUES = {Kind::Pawn => 1, Kind::Knight => 3, Kind::Bishop => 3,
+                    Kind::Rook => 5, Kind::Queen => 9, Kind::King => 0}
+
+    # The side that played the move number `ply`: white on odd numbers, as
+    # in a game that starts from the usual position.
+    def self.mover_of(ply : Int32) : Side
+      ply.odd? ? Side::White : Side::Black
+    end
+  end
+end

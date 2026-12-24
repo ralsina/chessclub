@@ -1,0 +1,20 @@
+.PHONY: all build test-c spec lint clean
+
+all: build test-c spec
+
+build:
+	shards build
+
+test-c:
+	sh ext/libchess/build.sh
+	$(CXX) -std=c++20 -O2 ext/libchess/test.cpp ext/libchess/libchess.a -o bin/test-c
+	bin/test-c
+
+spec:
+	crystal spec
+
+lint:
+	ameba --fix
+
+clean:
+	rm -rf bin ext/cui/libcui.a ext/cui/libcui.o ext/cui/libcui.backend ext/libchess/*.o ext/libchess/libchess.a ext/libchess/libchess.stamp

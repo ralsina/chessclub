@@ -1,0 +1,174 @@
+require "./chesscom"
+
+module Chessclub
+  # The screen that opens a game: the player's latest games on chess.com,
+  # fetched while the user watches, with an import for everything else.
+  class Picker
+    @games : Array(Chesscom::Summary)? = nil
+    @failed : String? = nil
+    # The fetch runs in its own execution context; its answer waits here.
+    @loaded : Array(Chesscom::Summary)? = nil
+    @failed_pending : String? = nil
+    @lock = Mutex.new
+    @worker : Fiber::ExecutionContext::Parallel
+    # The game picked this frame, as PGN text.
+    @picked : String? = nil
+    # The import window, its PGN buffer, and what went wrong in it.
+    @import_open : Bool = false
+    @import_buffer : Bytes
+    @import_error : String? = nil
+    @mark : PieceMark
+
+    def initialize(@user : String)
+      @worker = Fiber::ExecutionContext::Parallel.new("picker", 1)
+      @import_buffer = Bytes.new(16384)
+      @mark = PieceMark.new(PieceSet.open(PieceSet::BUNDLED), Piece.from_fen('N'))
+      fetch
+    end
+
+    def user : String
+      @user
+    end
+
+    # Asks for the player's latest games; nothing waits for it.
+    private def fetch : Nil
+      @games = nil
+      @failed = nil
+      @lock.synchronize do
+        @loaded = nil
+        @failed_pending = nil
+      end
+      @worker.spawn do
+        games = Chesscom.latest(@user)
+        @lock.synchronize { @loaded = games }
+      rescue ex : Exception
+        @lock.synchronize { @failed_pending = ex.message }
+      end
+    end
+
+    # Draws the screen; returns the PGN of the game the player picked this
+    # frame, if any.
+    def frame(screen : Cui::Frame) : String?
+      take_in
+      screen.request_frames if loading?
+
+      @picked = nil
+      draw_header(screen)
+      screen.separator
+      screen.column(pad: 20, gap: 12) do
+        draw_actions(screen)
+        draw_games(screen)
+      end
+      draw_import(screen)
+      @picked
+    end
+
+    private def loading? : Bool
+      @games.nil? && @failed.nil?
+    end
+
+    # Takes in whatever the fetch finished with.
+    private def take_in : Nil
+      @lock.synchronize do
+        if games = @loaded
+          @games = games
+          @loaded = nil
+        end
+        if failed = @failed_pending
+          @failed = failed
+          @failed_pending = nil
+        end
+      end
+    end
+
+    private def draw_header(screen : Cui::Frame) : Nil
+      screen.row(pad_left: 24, pad_right: 24, pad_top: 12, pad_bottom: 12, gap: 12) do
+        @mark.draw(screen)
+        screen.heading("Chessclub", 3)
+        screen.spacer
+        screen.spinner(16) if loading?
+        screen.badge("@#{@user.downcase}", tone: LibCui::Tone::Info)
+        screen.badge("v#{VERSION}", tone: LibCui::Tone::Neutral)
+      end
+    end
+
+    private def draw_actions(screen : Cui::Frame) : Nil
+      screen.row(gap: 8) do
+        screen.heading("Latest games", 3)
+        screen.spacer
+        @import_open = true if screen.button("Import…")
+        fetch if @failed && screen.button("Try again")
+      end
+    end
+
+    private def draw_games(screen : Cui::Frame) : Nil
+      if failed = @failed
+        screen.alert("Could not fetch the games", failed, tone: LibCui::Tone::Warning)
+      elsif loading?
+        screen.row(gap: 8) do
+          screen.spinner(14)
+          screen.text("Fetching @#{@user.downcase}'s latest games…",
+            nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
+        end
+      elsif (games = @games) && games.empty?
+        screen.text("No games in the last two months.")
+      elsif games
+        # The list fills whatever the window offers below its header.
+        viewport = screen.viewport_size
+        height = (viewport.y.to_i - 210).clamp(180, 720)
+        screen.scroll(id: "games", height: height) do
+          screen.column(gap: 4) do
+            games.each do |game|
+              draw_game(screen, game)
+            end
+          end
+        end
+      end
+    end
+
+    private def draw_game(screen : Cui::Frame, game : Chesscom::Summary) : Nil
+      clicked = screen.card(clickable: true, pad_x: 10, pad_y: 6) do
+        screen.row(gap: 12) do
+          screen.text(game.played_at, nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
+          screen.text(game.opponent_of(@user), grow: true)
+          outcome = game.outcome_of(@user)
+          tone = case outcome
+                 when :win  then LibCui::Tone::Success
+                 when :loss then LibCui::Tone::Danger
+                 else            LibCui::Tone::Neutral
+                 end
+          screen.badge(outcome.to_s, tone: tone)
+          screen.badge(game.time_class)
+          screen.text(game.side_of(@user) == :white ? "as White" : "as Black", nowrap: true,
+            color: screen.token_color(LibCui::Token::TextMuted))
+        end
+      end
+      @picked = game.pgn if clicked
+    end
+
+    private def draw_import(screen : Cui::Frame) : Nil
+      return unless @import_open
+
+      screen.dialog("Import a game", pointerof(@import_open), "Paste the PGN of a game, headers and all") do
+        screen.text_area("import-pgn", @import_buffer, "1. e4 e5 2. Nf3 …")
+        if error = @import_error
+          screen.text(error, color: screen.token_color(LibCui::Token::Warning))
+        end
+        screen.dialog_footer do
+          screen.spacer
+          if screen.button("Import", variant: LibCui::ButtonVariant::Primary)
+            length = @import_buffer.index(0_u8) || @import_buffer.size
+            text = String.new(@import_buffer[0, length])
+            begin
+              Game.load(text)
+              @import_error = nil
+              @picked = text
+            rescue error : Pgn::Error
+              @import_error = error.message
+            end
+          end
+        end
+      end
+    end
+  end
+end

@@ -1,0 +1,238 @@
+require "spec"
+require "http/server"
+require "../src/llm"
+
+module Chessclub
+  # Waits until the coach has taken in an answer, or fails the example.
+  def self.wait_for_reply(coach : Coach) : Coach::ChatMessage
+    reply = nil
+    500.times do
+      reply = coach.poll
+      break if reply
+
+      sleep 10.milliseconds
+    end
+    raise "the coach never answered" unless reply
+
+    reply
+  end
+
+  # A chat endpoint on the loopback, answering what `answer` says (given
+  # the request body), and remembering what it was asked.
+  def self.fake_endpoint(status : Int32 = 200, &answer : String -> String) : {HTTP::Server, Channel({String, String?})}
+    # Buffered: the endpoint must be able to finish answering before the
+    # example gets around to reading what it was asked.
+    asked = Channel({String, String?}).new(32)
+    server = HTTP::Server.new do |context|
+      body = context.request.body.try(&.gets_to_end) || ""
+      asked.send({body, context.request.headers["Authorization"]?})
+      context.response.content_type = "application/json"
+      context.response.status_code = status
+      context.response.print(answer.call(body))
+    end
+    {server, asked}
+  end
+
+  describe Coach do
+    it "answers through an endpoint, with the position in the system prompt" do
+      server, asked = Chessclub.fake_endpoint do
+        {"choices" => [{"message" => {"role" => "assistant", "content" => "castle more"}}]}.to_json
+      end
+      address = server.bind_tcp(0)
+      spawn { server.listen }
+
+      coach = Coach.new(Coach::Config.new("http://127.0.0.1:#{address.port}/v1", "test-model", "secret")) { "a position" }
+      coach.thinking?.should be_false
+      coach.ask("  why did I lose the knight? ")
+      coach.thinking?.should be_true
+
+      reply = Chessclub.wait_for_reply(coach)
+      coach.thinking?.should be_false
+      reply.role.should eq("assistant")
+      reply.content.should eq("castle more")
+      coach.messages.map(&.role).should eq(["user", "assistant"])
+      coach.messages.first.content.should eq("why did I lose the knight?")
+
+      body, auth = asked.receive
+      auth.should eq("Bearer secret")
+      request = JSON.parse(body)
+      request["model"].as_s.should eq("test-model")
+      turns = request["messages"].as_a
+      turns.first["role"].as_s.should eq("system")
+      turns.first["content"].as_s.should contain("a position")
+      turns.last["role"].as_s.should eq("user")
+      turns.last["content"].as_s.should eq("why did I lose the knight?")
+
+      # A second question carries the first exchange along.
+      coach.ask("and now?")
+      Chessclub.wait_for_reply(coach)
+      body, _auth = asked.receive
+      turns = JSON.parse(body)["messages"].as_a
+      turns.map(&.["role"].as_s).should eq(["system", "user", "assistant", "user"])
+
+      server.close
+    end
+
+    it "can open the conversation itself, without showing its question" do
+      server, asked = Chessclub.fake_endpoint do
+        {"choices" => [{"message" => {"role" => "assistant", "content" => "you lost a knight"}}]}.to_json
+      end
+      address = server.bind_tcp(0)
+      spawn { server.listen }
+
+      coach = Coach.new(Coach::Config.new("http://127.0.0.1:#{address.port}/v1", "test-model", nil)) { "now" }
+      coach.seed("summarize this", "the whole game")
+
+      reply = Chessclub.wait_for_reply(coach)
+      reply.role.should eq("assistant")
+      # The question is a real turn for the endpoint, but not the player's.
+      coach.messages.map(&.role).should eq(["assistant"])
+
+      body, _auth = asked.receive
+      turns = JSON.parse(body)["messages"].as_a
+      turns.map(&.["role"].as_s).should eq(["system", "user"])
+      turns.last["content"].as_s.should eq("summarize this")
+      turns.first["content"].as_s.should contain("the whole game")
+
+      # A later question carries the opening exchange along.
+      coach.ask("why?")
+      Chessclub.wait_for_reply(coach)
+      body, _auth = asked.receive
+      turns = JSON.parse(body)["messages"].as_a
+      turns.map(&.["role"].as_s).should eq(["system", "user", "assistant", "user"])
+
+      server.close
+    end
+
+    it "parses one comment per line out of an answer" do
+      text = "Here are the comments:\n```\n1| good developing move\n\n18 | loses a piece; better was g6\n45|\nnope\n```\nDone."
+      comments = Coach.parse_comments(text)
+      comments.size.should eq(2)
+      comments[1]?.should eq("good developing move")
+      comments[18]?.should eq("loses a piece; better was g6")
+    end
+
+    it "fetches comments for every move, outside the conversation" do
+      server, asked = Chessclub.fake_endpoint do
+        {"choices" => [{"message" => {"role" => "assistant", "content" => "1| an opening\n2| the reply\n"}}]}.to_json
+      end
+      address = server.bind_tcp(0)
+      spawn { server.listen }
+
+      coach = Coach.new(Coach::Config.new("http://127.0.0.1:#{address.port}/v1", "test-model", nil)) { "now" }
+      coach.poll_comments.should be_nil
+
+      coach.request_comments("the whole game")
+      comments = nil
+      500.times do
+        comments = coach.poll_comments
+        break if comments
+
+        sleep 10.milliseconds
+      end
+      raise "the comments never arrived" unless comments
+
+      comments[1]?.should eq("an opening")
+      comments[2]?.should eq("the reply")
+      # Not part of the conversation: nothing to show, nothing to remember.
+      coach.messages.should be_empty
+      body, _auth = asked.receive
+      turns = JSON.parse(body)["messages"].as_a
+      turns.map(&.["role"].as_s).should eq(["system", "user"])
+      turns.first["content"].as_s.should contain("the whole game")
+      turns.last["content"].as_s.should contain("one short coaching comment")
+
+      server.close
+    end
+
+    it "reports a failing endpoint as an error message" do
+      server, _asked = Chessclub.fake_endpoint(status: 500) do
+        {"error" => {"message" => "overloaded"}}.to_json
+      end
+      address = server.bind_tcp(0)
+      spawn { server.listen }
+
+      coach = Coach.new(Coach::Config.new("http://127.0.0.1:#{address.port}/v1", "test-model", nil)) { "" }
+      coach.ask("hello?")
+
+      reply = Chessclub.wait_for_reply(coach)
+      reply.role.should eq("error")
+      reply.content.should contain("500")
+
+      # The failed exchange is not sent back to the endpoint later.
+      server.close
+    end
+  end
+
+  describe CoachContext do
+    it "describes the move on the board and what the engine made of it" do
+      game = Game.load(SCHOLARS_MATE)
+      game.headers["White"] = "Adolf Anderssen"
+      game.headers["Black"] = "Lionel Kieseritzky"
+      game.headers["Result"] = "1-0"
+      game.goto(7)
+      move = game.move_at(7).should_not be_nil
+      # The ratings are for white, as the analyst keeps them.
+      judgement = Judgement.new(7, move, Score.new(10), Score.mate(0).flipped, 19.9, nil, "g6", Label::Blunder)
+
+      verdicts = {} of Int32 => Verdict
+      text = CoachContext.of(game, verdicts, {7 => judgement}, 7)
+      text.should contain("Adolf Anderssen vs Lionel Kieseritzky")
+      text.should contain("1. e4 e5 2. Qh5 Nc6")
+      text.should contain("move 7, Qxf7#")
+      text.should contain("blunder, giving up 19.9 pawns")
+      text.should contain("Evaluation before the move: +0.10, after: M0")
+      text.should_not contain("Your earlier")
+
+      remembered = CoachContext.of(game, {} of Int32 => Verdict, {7 => judgement}, 7, {7 => "this loses the queen"})
+      remembered.should contain("Your earlier one-line comment on this move: \"this loses the queen\"")
+      text.should contain("The engine would have played instead: g6")
+      text.should contain("FEN after the move:")
+    end
+
+    it "summarizes a whole game, move by move" do
+      game = Game.load(SCHOLARS_MATE)
+      move = game.move_at(6).should_not be_nil
+      judgement = Judgement.new(6, move, Score.new(10), Score.new(-1490), 15.0, nil, "g6", Label::Blunder)
+
+      text = CoachContext.summary(game, {6 => judgement})
+      text.should contain("White vs Black")
+      # Only the judged move carries a mark and a rating.
+      text.should contain("1. e4 e5")
+      text.should contain("3. Bc4 Nf6 ?? (-14.90)")
+      text.should contain("4. Qxf7#")
+    end
+
+    it "summarizes a game the engine did not judge" do
+      game = Game.load(SCHOLARS_MATE)
+
+      text = CoachContext.summary(game, {} of Int32 => Judgement)
+      text.should contain("did not judge")
+      text.should contain("4. Qxf7#")
+    end
+
+    it "lists the engine's top moves, so the coach can only suggest those" do
+      game = Game.load(SCHOLARS_MATE)
+      game.goto(6)
+      lines = [
+        Line.new("g7g6", ["g7g6"], Score.new(10), 12),
+        Line.new("g8f6", ["g8f6"], Score.new(-1490), 12),
+      ]
+      verdicts = {5 => Verdict.new(5, Score.new(10), nil, nil, lines)}
+
+      # The scores are shown as the mover sees them: Black here.
+      text = CoachContext.of(game, verdicts, {} of Int32 => Judgement, 6)
+      text.should contain("The engine's top moves here")
+      text.should contain("g6 (-0.10)")
+      text.should contain("Nf6 (+14.90)")
+    end
+
+    it "describes the starting position" do
+      game = Game.load(SCHOLARS_MATE)
+
+      text = CoachContext.of(game, {} of Int32 => Verdict, {} of Int32 => Judgement, 0)
+      text.should contain("the starting position")
+      text.should_not contain("move 0")
+    end
+  end
+end
