@@ -77,7 +77,7 @@ module Chessclub
   # the side columns are, and how tall the scroll areas are. Recomputed
   # on every frame, since the window can be resized at any moment.
   record Layout, board : Int32, game_w : Int32, chat_w : Int32, cell_w : Int32,
-    san_w : Int32, moves_h : Int32, chat_h : Int32, narrow : Bool do
+    san_w : Int32, moves_h : Int32, chat_h : Int32, narrow : Bool, stacked : Bool = false do
     # The window's chrome around the content: header, separator, padding,
     # and the gaps between columns.
     CHROME_W = 124
@@ -85,8 +85,11 @@ module Chessclub
 
     # The side columns give back width they cannot use: the game column
     # stays between 280 and 520, the coach's between 240 and 300, and the
-    # board takes the rest, between 256 and 780. Under 860 the coach
-    # moves to a compact full-width strip below the board.
+    # board takes the rest, between 256 and 780. Their smallest sum is
+    # 900 — under it the coach moves to a compact full-width strip below
+    # the board; under 576 even board and game no longer fit side by
+    # side, so the board centers on top and the game card takes the full
+    # width under it.
     def self.of(vw : Int32, vh : Int32) : Layout
       content_h = vh - CHROME_H
 
@@ -94,7 +97,7 @@ module Chessclub
       # their room.
       captured_room = 58
 
-      if vw >= 860
+      if vw >= 900
         chat_w = (vw / 5).to_i.clamp(240, 300)
         board = {content_h - captured_room, vw - CHROME_W - 380 - chat_w}.min.clamp(256, 780)
         game_w = (vw - CHROME_W - chat_w - board).clamp(280, 520)
@@ -102,7 +105,7 @@ module Chessclub
         san_w = cell_w >= 132 ? 64 : 54
         Layout.new(board, game_w, chat_w, cell_w, san_w,
           (content_h - 240).clamp(140, 620), (content_h - 178).clamp(100, 2000), false)
-      else
+      elsif vw >= 576
         # Board and game on top, the coach in a compact strip below with
         # what is left of the window. The game column keeps its chrome
         # spare: no engine line, the coach's note as one quiet line.
@@ -115,6 +118,21 @@ module Chessclub
         san_w = cell_w >= 118 ? 64 : 48
         Layout.new(board, game_w, vw - 72, cell_w, san_w,
           (row_h - 210).clamp(110, 560), (content_h - row_h - 144).clamp(60, 2000), true)
+      else
+        # Stacked: a centered board over a full-width game card, the
+        # coach's strip below. The card adds padding, the eval bar and
+        # their gap to the board's width — 92 points here. The height
+        # budget has to fit board, game card and coach strip with their
+        # chrome, or the column squeezes the game card away entirely:
+        # board takes the width and the spare height, the move list goes
+        # compact (it scrolls), the coach strip gets what is left.
+        game_w = vw - 40
+        board = {vw - 92, content_h - 660}.min.clamp(240, 720)
+        row_h = {board + 24, 300}.max
+        cell_w = ((game_w - 62) / 2).to_i.clamp(96, 150)
+        san_w = cell_w >= 118 ? 64 : 48
+        Layout.new(board, game_w, vw - 72, cell_w, san_w,
+          140, (content_h - row_h - 520).clamp(120, 2000), true, true)
       end
     end
   end
@@ -171,7 +189,7 @@ module Chessclub
     user = options.string?("--user")
     app = Cui::App.new(title: "Chessclub",
       width: int_setting(options, "--width"), height: int_setting(options, "--height"),
-      min_width: 860, min_height: 560,
+      min_width: 400, min_height: 480,
       theme: LibCui::ThemeMode::Dark, accent: LibCui::Accent::Amber)
     begin
       if options.bool?("--demo") || options.string?("<pgn>")
@@ -419,6 +437,9 @@ module Chessclub
     @selected : Square? = nil
     @shown_ply : Int32 = -1
     @flight : Flight? = nil
+    # The hint arrow's texture outlives the per-frame Board: see Board.
+    @hint_texture : LibCui::Texture = 0
+    @hint_key : Tuple(Square, Square, Int32)? = nil
     @engine : Engine? = nil
     @analyst : Analyst? = nil
     @judgements : Hash(Int32, Judgement) = {} of Int32 => Judgement
@@ -526,9 +547,20 @@ module Chessclub
         screen.separator
         if @layout.narrow
           screen.column(pad: 20, gap: 16) do
-            screen.row(gap: 16, align: 1) do
-              draw_board_card(screen) { clicked = draw_board(screen) }
+            if @layout.stacked
+              # Too narrow for the game beside the board: the board
+              # centers over the full-width game card.
+              screen.row(gap: 0, align: 1) do
+                screen.spacer
+                draw_board_card(screen) { clicked = draw_board(screen) }
+                screen.spacer
+              end
               draw_game_column(screen)
+            else
+              screen.row(gap: 16, align: 1) do
+                draw_board_card(screen) { clicked = draw_board(screen) }
+                draw_game_column(screen)
+              end
             end
             draw_chat(screen)
           end
@@ -541,6 +573,13 @@ module Chessclub
         end
       end
 
+      react_to_input(screen, clicked)
+
+      back ? :back : :stay
+    end
+
+    # What a click on the board or an arrow key does to the game.
+    private def react_to_input(screen : Cui::Frame, clicked : Square?) : Nil
       if clicked
         click(clicked)
       elsif screen.key_pressed?(LibCui::Key::Left)
@@ -552,8 +591,6 @@ module Chessclub
       elsif screen.key_pressed?(LibCui::Key::KeyEnd)
         @game.to_end
       end
-
-      back ? :back : :stay
     end
 
     # The review behind a spinner until the engine and the coach have
@@ -747,6 +784,8 @@ module Chessclub
       board.piece_set = @pieces
       board.flight = @flight
       board.last_move = @game.last_move.try { |move| {move.from, move.to} }
+      board.arrow_texture = @hint_texture
+      board.arrow_key = @hint_key
       if from = @selected
         board.selected = from
         board.marks = @game.position.legal_moves.select { |move| move.from == from }.map(&.to)
@@ -754,7 +793,10 @@ module Chessclub
         # The engine's move is marked on the board, until something is selected.
         board.hint = {better.from, better.to}
       end
-      board.draw(screen, @layout.board)
+      area = board.draw(screen, @layout.board)
+      @hint_texture = board.arrow_texture
+      @hint_key = board.arrow_key
+      area
     end
 
     # A click on the board: on a piece of the side to move, it selects it
