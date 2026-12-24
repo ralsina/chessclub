@@ -28,6 +28,8 @@ one window. The layout follows the window, from wide to tall-and-narrow:
   it wants is not there. Step through the moves for its remarks, or ask it
   anything in the chat.
 
+![Picking one of your latest games](docs/picker.png)
+
 ## The coach
 
 Any OpenAI-compatible chat endpoint works — coach, summary and per-move
