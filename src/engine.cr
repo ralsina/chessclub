@@ -112,12 +112,23 @@ module Chessclub
         raise Error.new("cannot run #{command}: #{ex.message}")
       end
       @input = @process.input.as(IO)
-      @output = @process.output.as(IO::FileDescriptor)
-      make_non_blocking(@output)
+      @output = @process.output
       @pending = String.new
+      @lock = Mutex.new
+      @dead = false
+      @closed = false
       @lines = {} of Int32 => Line
       @white_to_move = true
       @searching = false
+      @closed = false
+      # The pump runs on its own execution context: a plain spawned
+      # fiber would starve while the UI sits in the event loop, and a
+      # synchronous call would never come back.
+      @pump_context = Fiber::ExecutionContext::Parallel.new("engine-pump", 1)
+      @pump_context.spawn { pump }
+      # An engine nobody closed leaves the pump blocked in a read
+      # forever, and the process aborts on the way out.
+      at_exit { close }
       send("uci")
       send("setoption name Threads value #{threads}")
       send("setoption name MultiPV value #{multipv}")
@@ -137,26 +148,16 @@ module Chessclub
       @searching = true
     end
 
-    # Waits out a running search, if there is one.
+    # Waits out a running search, if there is one. The pump keeps
+    # gathering while the engine obeys the stop.
     private def stop_searching : Nil
       return unless @searching
 
       send("stop")
       deadline = Time.instant + 5.seconds
-      while Time.instant < deadline
-        chunk = read_available
-        break if chunk.nil?
-
-        @pending += chunk
-        while newline = @pending.index('\n')
-          line = @pending[0...newline].strip
-          @pending = @pending[(newline + 1)..]
-          if line.starts_with?("bestmove")
-            @searching = false
-            return
-          end
-        end
-        sleep 5.milliseconds
+      while Time.instant < deadline && @searching
+        read_lines
+        sleep 5.milliseconds unless @searching
       end
       @searching = false
     end
@@ -165,13 +166,18 @@ module Chessclub
     # evaluation (with no lines where there is no move, as in a checkmate),
     # or nil while it is still thinking.
     def poll : Evaluation?
-      return unless read_output
+      raise Error.new("the engine stopped (#{@path})") if @dead
+
+      return unless read_lines
 
       lines = @lines.keys.sort!.map { |index| @lines[index] }
       Evaluation.new(lines.first?.try(&.score) || @bare_score || Score.new(0), lines)
     end
 
     def close : Nil
+      return if @closed
+
+      @closed = true
       send("quit")
       @process.wait
     rescue IO::Error
@@ -184,30 +190,36 @@ module Chessclub
       @input.flush
     end
 
-    # Reads the engine's output up to the end of the evaluation; true once
-    # it has printed its choice of move.
-    private def read_output : Bool
+    # The engine's output arrives through a pump fiber: a plain read on
+    # a quiet pipe suspends the calling fiber, and the caller is the UI
+    # thread, which must never wait on the engine. The fiber may suspend
+    # as it pleases; everything it gathers crosses to the UI through
+    # the lock.
+    private def pump : Nil
+      buffer = Bytes.new(4096)
       loop do
-        chunk = read_available
-        if chunk.nil?
-          # Nothing to read for now, unless the engine is gone: then it
-          # never will, and waiting for it would never end.
-          raise Error.new("the engine stopped (#{@path})") unless @process.exists?
+        count = @output.read(buffer)
+        break if count.zero?
 
-          return false
-        end
-
-        @pending += chunk
-        while newline = @pending.index('\n')
-          line = @pending[0...newline].strip
-          @pending = @pending[(newline + 1)..]
-          return true if take(line)
-        end
-        return false if chunk.bytesize < CHUNK
+        @lock.synchronize { @pending += String.new(buffer[0, count]) }
       end
+    rescue
+      # The pipe broke: the engine is gone.
+    ensure
+      @dead = true
     end
 
-    CHUNK = 4096
+    # Moves whatever complete lines the pump has gathered through the
+    # parser. True once the evaluation ended (the engine printed its
+    # choice of move).
+    private def read_lines : Bool
+      pending = @lock.synchronize { moved = @pending; @pending = String.new; moved }
+
+      pending.each_line do |line|
+        return true if take(line.strip)
+      end
+      false
+    end
 
     # What the engine has printed and nothing more: nil when it is nothing
     # yet. (IO#read waits for something to arrive, even on a pipe marked
