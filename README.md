@@ -31,6 +31,10 @@ one window. The layout follows the window, from wide to tall-and-narrow:
 
 ![Picking one of your latest games](docs/picker.png)
 
+Settings — your username, which site the games come from, and the
+coach's endpoint — live in a gear in the header of the games list,
+saved to the config file. `--no-coach` runs without the coach.
+
 ## The coach
 
 Any OpenAI-compatible chat endpoint works — coach, summary and per-move
