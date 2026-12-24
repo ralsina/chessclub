@@ -67,6 +67,9 @@ module Chessclub
   # and how tall one of its rows is.
   MOVE_IN_VIEW    = 180
   MOVE_ROW_HEIGHT =  36
+  # A timed row also carries the clock text and its draining bar under
+  # the move: a 36pt button, a line of text, the 5pt bar and their gaps.
+  TIMED_MOVE_ROW_HEIGHT = 64
   # Room for a move, its mark and its evaluation, at the widest.
   MOVE_CELL_WIDTH = 150
 
@@ -201,7 +204,7 @@ module Chessclub
     DARK  = LibCui::Color.new(r: 70_u8, g: 68_u8, b: 64_u8, a: 255_u8)
     LINE  = LibCui::Color.new(r: 255_u8, g: 255_u8, b: 255_u8, a: 255_u8)
 
-    PAINT : LibCui::PaintFn = ->(ui : Pointer(Void), rect : LibCui::Rect, user : Void*) {
+    PAINT = ->(ui : Pointer(Void), rect : LibCui::Rect, user : Void*) {
       bar = Box(EvalBar).unbox(user)
       bar.paint(ui, rect)
     }
@@ -254,7 +257,7 @@ module Chessclub
     SIZE  = 30
     PLAIN = LibCui::Color.new(r: 255_u8, g: 255_u8, b: 255_u8, a: 255_u8)
 
-    PAINT : LibCui::PaintFn = ->(ui : Pointer(Void), rect : LibCui::Rect, user : Void*) {
+    PAINT = ->(ui : Pointer(Void), rect : LibCui::Rect, user : Void*) {
       mark = Box(PieceMark).unbox(user)
       mark.paint(ui, rect)
     }
@@ -316,7 +319,7 @@ module Chessclub
     SHELL = LibCui::Color.new(r: 245_u8, g: 158_u8, b: 11_u8, a: 255_u8)
     DARK  = LibCui::Color.new(r: 34_u8, g: 30_u8, b: 24_u8, a: 255_u8)
 
-    PAINT : LibCui::PaintFn = ->(ui : Pointer(Void), rect : LibCui::Rect, user : Void*) {
+    PAINT = ->(ui : Pointer(Void), rect : LibCui::Rect, user : Void*) {
       face = Box(RobotFace).unbox(user)
       face.paint(ui, rect)
     }
@@ -372,7 +375,7 @@ module Chessclub
   class CapturedRow
     SIZE = 22
 
-    PAINT : LibCui::PaintFn = ->(ui : Pointer(Void), rect : LibCui::Rect, user : Void*) {
+    PAINT = ->(ui : Pointer(Void), rect : LibCui::Rect, user : Void*) {
       row = Box(CapturedRow).unbox(user)
       row.paint(ui, rect)
     }
@@ -505,7 +508,13 @@ module Chessclub
         glide(@shown_ply, @game.ply)
         row = @game.ply // 2
         if @shown_ply >= 0
-          offset = {(row * MOVE_ROW_HEIGHT - MOVE_IN_VIEW).to_f32, 0_f32}.max
+          # Timed rows are taller, and the rows are butted together with
+          # no gap, so the pitch is just the row height. The move lands a
+          # screenful down, but in a short list that would push it below
+          # the fold, so it is never scrolled past the bottom of view.
+          pitch = @game.clocks.present? ? TIMED_MOVE_ROW_HEIGHT : MOVE_ROW_HEIGHT
+          top = (row * pitch).to_f32
+          offset = {top - MOVE_IN_VIEW, top + pitch - @layout.moves_h, 0.0}.max
           screen.scroll_to("moves", offset)
         end
         @shown_ply = @game.ply
@@ -866,10 +875,10 @@ module Chessclub
         end
 
         # A timed game carries the clock left after each move under it,
-        # which needs a taller row.
-        # A timed game carries the clock left after each move under it,
-        # with a bar that drains as the clock does: a taller row.
-        row_height = @game.clocks.present? ? 56 : MOVE_ROW_HEIGHT
+        # with a bar that drains as the clock does: a taller row. Tall
+        # enough for button, clock and bar, or they run into the next
+        # row's move.
+        row_height = @game.clocks.present? ? TIMED_MOVE_ROW_HEIGHT : MOVE_ROW_HEIGHT
         ((@game.size + 1) // 2).times do |index|
           # Every row the same height, whatever it carries — a badge chip
           # is taller than a line of text — and every other one tinted.
