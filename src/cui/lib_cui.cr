@@ -24,8 +24,9 @@
   @[Link(ldflags: "#{__DIR__}/../../ext/cui/libcui.a {{ sdl2_libs }}")]
 {% elsif flag?(:windows) %}
   # The vendored CUI's own Win32 backend. The archive must come first,
-  # as with the X11 line below.
-  @[Link(ldflags: "#{__DIR__}/../../ext/cui/libcui.a -lgdi32 -luser32 -lwinmm -ldwmapi -lole32 -luuid -limm32 -lshcore -lcomdlg32")]
+  # as with the X11 line below. winpthreads covers whatever the mingw
+  # C++ bits need; m is inside the mingw CRT.
+  @[Link(ldflags: "#{__DIR__}/../../ext/cui/libcui.a -lgdi32 -luser32 -lwinmm -ldwmapi -lole32 -luuid -limm32 -lshcore -lcomdlg32 -lwinpthread")]
 {% else %}
   # The archive must come before -lX11 in the link line: with --as-needed
   # (Ubuntu's default) a -lX11 seen before the archive is discarded as
@@ -34,12 +35,14 @@
   # archive calls into xcb, and xcb into Xau and Xdmcp.
   @[Link(ldflags: "#{__DIR__}/../../ext/cui/libcui.a -lX11 -lxcb -lXau -lXdmcp")]
 {% end %}
-# Windows has no libdl; Crystal reaches LoadLibrary without it.
+# Windows has no libdl, and m/pthread are CRT- and winpthreads-side
+# there; the plain @[Link] names would make the linker hunt .lib files
+# that do not exist.
 {% unless flag?(:windows) %}
   @[Link("dl")]
+  @[Link("m")]
+  @[Link("pthread")]
 {% end %}
-@[Link("m")]
-@[Link("pthread")]
 lib LibCui
   alias Id = LibC::UInt
 
