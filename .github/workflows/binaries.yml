@@ -10,14 +10,11 @@ permissions:
   contents: write
 
 jobs:
-  # Static musl binaries, one per architecture, built in the official
-  # Alpine Crystal image — the same recipe works locally.
+  # A static musl binary, built in the official Alpine Crystal image —
+  # the same recipe works locally. amd64 only: the account's plan has no
+  # arm runners (they queue forever; corralon hit the same wall).
   linux:
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [amd64, arm64]
-    runs-on: ${{ matrix.arch == 'amd64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
+    runs-on: ubuntu-24.04
     container: crystallang/crystal:1.22.1-alpine
     steps:
       - uses: actions/checkout@v4
@@ -39,11 +36,11 @@ jobs:
       - name: Build
         run: |
           mkdir -p bin
-          crystal build --static src/chessclub.cr -o bin/chessclub-linux-${{ matrix.arch }}
+          crystal build --static src/chessclub.cr -o bin/chessclub-linux-amd64
       - uses: actions/upload-artifact@v4
         with:
-          name: chessclub-linux-${{ matrix.arch }}
-          path: bin/chessclub-linux-${{ matrix.arch }}
+          name: chessclub-linux-amd64
+          path: bin/chessclub-linux-amd64
           if-no-files-found: error
 
   # The vendored CUI's SDL2 backend everywhere but Linux: the same one
