@@ -193,6 +193,41 @@ module Chessclub
       server.close
     end
 
+    it "speaks chatjimmy's dialect when the provider is jimmy" do
+      server, asked = Chessclub.fake_endpoint do
+        "working on it\n<|stats|>{\"prefill_tokens\":12,\"decode_tokens\":3}<|/stats|>"
+      end
+      address = server.bind_tcp(0)
+      spawn { server.listen }
+
+      coach = Coach.new(Coach::Config.new("http://127.0.0.1:#{address.port}/api/chat", "llama3.1-8B", nil, provider: "jimmy")) { "now" }
+      coach.seed("opening question", "the whole position")
+      reply = Chessclub.wait_for_reply(coach)
+      reply.content.should eq("working on it")
+
+      body, _auth = asked.receive
+      parsed = JSON.parse(body)
+      # The system prompt rides in chatOptions, not as a system message.
+      turns = parsed["messages"].as_a
+      turns.map(&.["role"].as_s).should eq(["user"])
+      turns.first["content"].as_s.should eq("opening question")
+      options = parsed["chatOptions"]
+      options["selectedModel"].as_s.should eq("llama3.1-8B")
+      options["systemPrompt"].as_s.should contain("the whole position")
+      options["topK"].as_i.should eq(8)
+
+      # A follow-up keeps the exchange and stays out of the system message.
+      coach.ask("and now?")
+      second = Chessclub.wait_for_reply(coach)
+      second.role.should eq("assistant")
+      body2, _auth2 = asked.receive
+      turns2 = JSON.parse(body2)["messages"].as_a
+      turns2.map(&.["role"].as_s).should eq(["user", "assistant", "user"])
+      turns2.last["content"].as_s.should eq("and now?")
+
+      server.close
+    end
+
     it "reports a failing endpoint as an error message" do
       server, _asked = Chessclub.fake_endpoint(status: 500) do
         {"error" => {"message" => "overloaded"}}.to_json

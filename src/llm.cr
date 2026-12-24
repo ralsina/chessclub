@@ -14,7 +14,10 @@ module Chessclub
     class Error < Exception
     end
 
-    record Config, base_url : String, model : String, api_key : String?
+    # provider is "openai" (any OpenAI-compatible chat API) or "jimmy"
+    # (chatjimmy.ai's free unofficial browser chat — see #ask_jimmy).
+    record Config, base_url : String, model : String, api_key : String?,
+      provider : String = "openai"
     # role is "user", "assistant", or "error" for a request that failed.
     record ChatMessage, role : String, content : String
 
@@ -208,6 +211,12 @@ module Chessclub
     # conversation (the pre-cooked comments) set `remember` to false.
     private def complete(history : Array(ChatMessage), question : String, context : String,
                          remember : Bool = true) : ChatMessage
+      if @config.provider == "jimmy"
+        reply = ask_jimmy(history, question, context)
+        @turns << reply if remember
+        return reply
+      end
+
       turns = [{"role" => "system", "content" => "#{SYSTEM}\n\nWhat the player is looking at now:\n#{context}"}]
       history.each do |message|
         turns << {"role" => message.role, "content" => message.content}
@@ -238,6 +247,58 @@ module Chessclub
       raise ex
     rescue ex : JSON::ParseException
       raise Error.new("the endpoint did not answer in JSON: #{ex.message}")
+    end
+
+    # Chatjimmy.ai's free, unofficial browser chat: the same port the
+    # grafito project made of jimmy-proxy. There is no authentication —
+    # the request must look like the web page's own fetches — the system
+    # prompt travels inside chatOptions instead of a system message, and
+    # the plain-text reply carries a <|stats|> block to strip. Being
+    # unofficial, it can turn slow, fussy, or gone at any moment; the
+    # comments retry covers a bad day.
+    JIMMY_TOP_K      =     8
+    JIMMY_PROMPT_CAP = 28000
+    JIMMY_STATS      = /<\|stats\|>(.*?)<\|\/stats\|>/m
+    JIMMY_UA         = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36"
+
+    private def ask_jimmy(history : Array(ChatMessage), question : String, context : String) : ChatMessage
+      system = "#{SYSTEM}\n\nWhat the player is looking at now:\n#{context}"
+      messages = history.map { |message| {"role" => message.role, "content" => message.content} }
+      messages << {"role" => "user", "content" => question}
+      body = {
+        "messages":    messages,
+        "chatOptions": {
+          "selectedModel": @config.model,
+          "systemPrompt":  system.size > JIMMY_PROMPT_CAP ? system[0, JIMMY_PROMPT_CAP] : system,
+          "topK":          JIMMY_TOP_K,
+        },
+        "attachment": nil,
+      }.to_json
+
+      headers = HTTP::Headers{
+        "Content-Type" => "application/json",
+        "Accept"       => "*/*",
+        "Origin"       => "https://chatjimmy.ai",
+        "Referer"      => "https://chatjimmy.ai/",
+        "User-Agent"   => JIMMY_UA,
+      }
+      uri = URI.parse(@config.base_url)
+      client = HTTP::Client.new(uri)
+      client.connect_timeout = 15.seconds
+      client.read_timeout = 150.seconds
+      response = client.post(uri.request_target, headers: headers, body: body)
+      unless response.success?
+        raise Error.new("HTTP #{response.status_code} from chatjimmy.ai")
+      end
+
+      content = response.body.gsub(JIMMY_STATS, "").strip
+      raise Error.new("chatjimmy.ai answered nothing") if content.empty?
+
+      ChatMessage.new("assistant", content)
+    rescue ex : Coach::Error
+      raise ex
+    rescue ex : Exception
+      raise Error.new("chatjimmy.ai did not answer: #{ex.message}")
     end
 
     # The message an endpoint puts in its error answer, when it does.

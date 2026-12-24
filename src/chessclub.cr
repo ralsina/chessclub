@@ -16,9 +16,9 @@ module Chessclub
     Chessclub: a chess board with your games on it.
 
     Usage:
-      chessclub --demo [--pieces=<set>] [--depth=<plies>] [--width=<points>] [--height=<points>] [--print-config]
-      chessclub <pgn> [--pieces=<set>] [--depth=<plies>] [--width=<points>] [--height=<points>] [--print-config]
-      chessclub [--user=<name>] [--source=<site>] [--pieces=<set>] [--depth=<plies>] [--width=<points>] [--height=<points>] [--print-config]
+      chessclub --demo [--pieces=<set>] [--depth=<plies>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--print-config]
+      chessclub <pgn> [--pieces=<set>] [--depth=<plies>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--print-config]
+      chessclub [--user=<name>] [--source=<site>] [--pieces=<set>] [--depth=<plies>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--print-config]
       chessclub --list-pieces
       chessclub [--print-config]
       chessclub -h | --help
@@ -35,6 +35,11 @@ module Chessclub
                        is truer and slower (a 45-move game takes about 6
                        seconds at 12 and 15 at 14). 0 turns the engine off
                        [default: 12].
+      --llm-provider=<p>  Which kind of coach to ask: openai, an
+                          OpenAI-compatible chat API (needs --llm-base-url
+                          and --llm-model), or jimmy, chatjimmy.ai's free
+                          unofficial chat — no key, no promises
+                          [default: openai].
       --llm-base-url=<url>  The coach's endpoint: an OpenAI-compatible
                             chat API, e.g. https://api.z.ai/api/paas/v4.
       --llm-model=<model>   The model to ask, e.g. glm-5.3-flash.
@@ -174,6 +179,20 @@ module Chessclub
     end
   end
 
+  # The coach to ask, as the options say: chatjimmy.ai's free chat when
+  # picked by name, an OpenAI-compatible endpoint otherwise.
+  private def self.coach_config_of(options : Docopt::ConfigOptions) : Coach::Config?
+    provider = (options.string?("--llm-provider") || "openai").downcase
+    if provider == "jimmy" || provider == "chatjimmy"
+      return Coach::Config.new("https://chatjimmy.ai/api/chat",
+        options.string?("--llm-model") || "llama3.1-8B", nil, provider: "jimmy")
+    end
+
+    base_url = options.string?("--llm-base-url")
+    model = options.string?("--llm-model")
+    Coach::Config.new(base_url, model, options.string?("--llm-api-key")) if base_url && model
+  end
+
   # Which site the games are fetched from, as the options say.
   private def self.source_of(options : Docopt::ConfigOptions) : String
     options.string?("--source") || "chesscom"
@@ -191,11 +210,7 @@ module Chessclub
       return
     end
 
-    base_url = options.string?("--llm-base-url")
-    model = options.string?("--llm-model")
-    coach = if base_url && model
-              Coach::Config.new(base_url, model, options.string?("--llm-api-key"))
-            end
+    coach = coach_config_of(options)
 
     pieces = PieceSet.open(options.string?("--pieces") || PieceSet::BUNDLED)
     depth = int_setting(options, "--depth")
@@ -1169,7 +1184,7 @@ module Chessclub
           screen.spacer
           screen.icon(Cui::CUI_ICON_MESSAGE_SQUARE, 26)
           screen.text("The coach is off.")
-          screen.text("#{@coach_note || "no endpoint configured"}: set --llm-base-url and --llm-model (see --help), in ~/.config/chessclub/config.yml or the environment.",
+          screen.text("#{@coach_note || "no endpoint configured"}: set --llm-base-url and --llm-model, or --llm-provider jimmy for the free chatjimmy.ai coach (see --help), in ~/.config/chessclub/config.yml or the environment.",
             color: screen.token_color(LibCui::Token::TextMuted))
           screen.spacer
         end

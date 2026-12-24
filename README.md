@@ -35,7 +35,10 @@ one window. The layout follows the window, from wide to tall-and-narrow:
 
 Any OpenAI-compatible chat endpoint works — coach, summary and per-move
 comments are ordinary `chat/completions` calls. With none configured,
-everything else still works and the coach panel says it is off.
+everything else still works and the coach panel says it is off. There is
+also a free option with no key at all: `--llm-provider jimmy` asks
+chatjimmy.ai's unofficial browser chat (Llama 3.1 8B) — slow, ungraded and
+it can vanish any day, but it is free.
 
 Settings come from the command line, then `CHESSCLUB_*` environment
 variables, then a YAML file, then the defaults; `--print-config` prints what
