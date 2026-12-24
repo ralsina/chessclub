@@ -147,9 +147,16 @@ module Chessclub
     property piece_set : PieceSet? = nil
     # The move being animated, if any.
     property flight : Flight? = nil
-    # A move to point out, like the one the engine would have played: its
-    # two squares are tinted over the pieces.
+    # A move to point out, like the one the engine would have played: an
+    # arrow from one square to the other.
     property hint : Tuple(Square, Square)? = nil
+    # The hint arrow's rasterized texture, and the move and board size it
+    # was rendered for. The board is rebuilt every frame, so whoever owns
+    # the board longer carries these back and forth across frames; left
+    # here, the texture would be re-uploaded (and its elders leaked) on
+    # every frame until the driver refuses new ones.
+    property arrow_texture : LibCui::Texture = 0
+    property arrow_key : Tuple(Square, Square, Int32)? = nil
 
     def initialize(fen : String = START)
       reset(fen)
@@ -286,8 +293,7 @@ module Chessclub
       draw_piece(ui, flying.piece, mover_area) if flying && mover_area
 
       if pointed = hint
-        draw_arrow(ui, square_area(pointed[0], cell, left, top),
-          square_area(pointed[1], cell, left, top))
+        draw_arrow(ui, cell * 8, left, top, pointed[0], pointed[1])
       end
     end
 
@@ -394,47 +400,97 @@ module Chessclub
     end
 
     # The better-move hint as an arrow from the origin square to the
-    # destination: a band of overlapping squares along the line, finished
-    # with a stepped head. CUI has no line primitive, so the squares are
-    # the arrow.
-    private def draw_arrow(ui : Pointer(Void), from : LibCui::Rect, to : LibCui::Rect) : Nil
-      fx = from.x + from.w / 2
-      fy = from.y + from.h / 2
-      dx = to.x + to.w / 2 - fx
-      dy = to.y + to.h / 2 - fy
+    # destination. CUI has no line primitive, so the arrow is rasterized
+    # once, anti-aliased, into a texture sized to the board in 16pt
+    # buckets (as the piece textures are), and drawn over the squares in
+    # one call. A chain of translucent squares looked like a staircase.
+    private def draw_arrow(ui : Pointer(Void), board : Float32, left : Float32, top : Float32,
+                           from : Square, to : Square) : Nil
+      bucket = ((board / 16.0).ceil.to_i * 16).clamp(16, 1024)
+      key = {from, to, bucket}
+      if key != @arrow_key
+        LibCui.image_destroy(ui, @arrow_texture) unless @arrow_texture.zero?
+        @arrow_texture = LibCui.image_create(ui, bucket, bucket, render_arrow(bucket, from, to))
+        @arrow_key = key
+      end
+
+      LibCui.draw_image(ui, @arrow_texture,
+        LibCui::Rect.new(x: left, y: top, w: board, h: board),
+        LibCui::Rect.new(x: 0, y: 0, w: 1, h: 1), LibCui::Corners.new, PLAIN)
+    end
+
+    # The arrow's pixels: a straight shaft from the middle of `from`
+    # towards `to`, ending under a triangular head whose apex is a
+    # little past the middle of `to`. Anti-aliasing is arithmetic — the
+    # distance to the shaft's line and to the head's edges — so the
+    # edges come out smooth at any board size.
+    private def render_arrow(size : Int32, from : Square, to : Square) : Bytes
+      pixels = Bytes.new(size * size * 4)
+      cell = size / 8.0
+      origin = square_area(from, cell.to_f32, 0.0_f32, 0.0_f32)
+      target = square_area(to, cell.to_f32, 0.0_f32, 0.0_f32)
+      fx = origin.x + origin.w / 2
+      fy = origin.y + origin.h / 2
+      tx = target.x + target.w / 2
+      ty = target.y + target.h / 2
+      dx = tx - fx
+      dy = ty - fy
       distance = Math.sqrt(dx * dx + dy * dy)
-      return if distance.zero?
+      return pixels if distance < cell
 
-      along_x = dx / distance
-      along_y = dy / distance
-      shaft = from.w * 0.14
-      head = from.w * 0.36
-      corners = LibCui::Corners.new
+      ux = dx / distance
+      uy = dy / distance
+      half = cell * 0.07
+      head_len = cell * 0.34
+      head_half = cell * 0.17
+      base_x = tx - ux * head_len * 0.9
+      base_y = ty - uy * head_len * 0.9
+      shaft_len = Math.sqrt((base_x - fx) ** 2 + (base_y - fy) ** 2)
+      apex_x = tx + ux * cell * 0.06
+      apex_y = ty + uy * cell * 0.06
 
-      pos = shaft / 2
-      stop = distance - head * 0.9
-      while pos <= stop
-        half = shaft / 2
-        LibCui.draw_rect(ui, LibCui::Rect.new(
-          x: fx + along_x * pos - half, y: fy + along_y * pos - half,
-          w: shaft, h: shaft,
-        ), corners, HINT)
-        pos += shaft / 2
+      margin = head_half + 2.0
+      x0 = ({fx, base_x, apex_x}.min - margin).clamp(0.0, size.to_f32)
+      x1 = ({fx, base_x, apex_x}.max + margin).clamp(0.0, size.to_f32)
+      y0 = ({fy, base_y, apex_y}.min - margin).clamp(0.0, size.to_f32)
+      y1 = ({fy, base_y, apex_y}.max + margin).clamp(0.0, size.to_f32)
+      return pixels if x1 <= 0 || y1 <= 0 || x0 >= size || y0 >= size
+
+      feather = 1.0_f32
+      y = y0.to_i
+      while y <= y1.to_i && y < size
+        py = y.to_f32 + 0.5
+        x = x0.to_i
+        while x <= x1.to_i && x < size
+          px = x.to_f32 + 0.5
+
+          # The shaft, as a capsule: the distance to its segment.
+          along = ((px - fx) * ux + (py - fy) * uy).clamp(0.0, shaft_len)
+          near_x = fx + ux * along
+          near_y = fy + uy * along
+          shaft_d = Math.sqrt((px - near_x) ** 2 + (py - near_y) ** 2)
+          a_shaft = (half + feather * 0.5 - shaft_d).clamp(0.0, 1.0)
+
+          # The head, in its own frame: s along the arrow past its base,
+          # v across it, half width tapering away to the apex.
+          s = (px - base_x) * ux + (py - base_y) * uy
+          v = (px - base_x) * -uy + (py - base_y) * ux
+          taper = head_half * (1.0 - s / head_len).clamp(0.0, 1.0)
+          a_head = (s / feather + 1.0).clamp(0.0, 1.0) *
+                   ((head_len - s) / feather).clamp(0.0, 1.0) *
+                   (taper - v.abs + feather * 0.5).clamp(0.0, 1.0)
+
+          a = a_head * TIP.a + a_shaft * (1.0 - a_head) * HINT.a
+          index = (y * size + x) * 4
+          pixels[index] = HINT.r
+          pixels[index + 1] = HINT.g
+          pixels[index + 2] = HINT.b
+          pixels[index + 3] = a.round.to_u8
+          x += 1
+        end
+        y += 1
       end
-
-      # The head: three squares that shrink toward the tip, more opaque
-      # than the shaft so the point reads.
-      step = head / 3
-      head_w = head
-      3.times do |index|
-        half = head_w / 2
-        center = stop + head * 0.35 + index * step
-        LibCui.draw_rect(ui, LibCui::Rect.new(
-          x: fx + along_x * center - half, y: fy + along_y * center - half,
-          w: head_w, h: head_w,
-        ), corners, TIP)
-        head_w *= 0.62
-      end
+      pixels
     end
 
     private def square_area(square : Square, cell : Float32, left : Float32, top : Float32) : LibCui::Rect

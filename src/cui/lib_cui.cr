@@ -616,6 +616,7 @@ lib LibCui
   alias Texture = LibC::SizeT
   fun image_load = cui_image_load(ui : Void*, path : LibC::Char*, width : LibC::Int*, height : LibC::Int*) : Texture
   fun image_load_scaled = cui_image_load_scaled(ui : Void*, path : LibC::Char*, tw : LibC::Int, th : LibC::Int) : Texture
+  fun image_create = cui_image_create(ui : Void*, w : LibC::Int, h : LibC::Int, rgba : Pointer(UInt8)) : Texture
   fun image_destroy = cui_image_destroy(ui : Void*, texture : Texture)
   fun draw_image = cui_draw_image(ui : Void*, texture : Texture, r : Rect, uv : Rect, radius : Corners, tint : Color)
   fun make_id = cui_make_id(ui : Void*, id : LibC::Char*) : Id
