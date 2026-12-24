@@ -194,6 +194,15 @@ module Chessclub
       comments
     end
 
+    # Restores a cached opening exchange without asking the endpoint:
+    # the summary reads as the answer to the same seeded question, so
+    # follow-ups carry it in their history like any other reply.
+    def replay(answer : String) : Nil
+      @turns << ChatMessage.new("user", SUMMARY_QUESTION)
+      @turns << ChatMessage.new("assistant", answer)
+      @messages << ChatMessage.new("assistant", answer)
+    end
+
     # Takes in an answer that has arrived, if any, keeping it in the
     # history.
     def poll : ChatMessage?
@@ -330,6 +339,7 @@ module Chessclub
                 user : String? = nil, what_if : String? = nil) : String
       String.build do |io|
         io << "#{game.white} vs #{game.black}, result #{game.result.empty? ? "unfinished" : game.result}.\n"
+        io << "How it ended: #{game.outcome}.\n" if game.outcome
         io << player_line(game, user) if user && !user.empty?
         io << "The opening: #{game.opening_label}.\n" if game.opening_label
         io << "Evaluations are from white's point of view.\n"

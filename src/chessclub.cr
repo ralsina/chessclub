@@ -3,6 +3,7 @@ require "docopt/config"
 require "./board"
 require "./game"
 require "./openings"
+require "./cache"
 require "./version"
 require "./demo"
 require "./piece_set"
@@ -474,6 +475,11 @@ module Chessclub
     # The opening, when the headers are silent and the explorer knows.
     @openings : Openings::Lookup
     @opening_label : String? = nil
+    # The analysis cache: the key this review's answers go under, and
+    # the summary text once the coach's first reply has landed.
+    @cache_key : String? = nil
+    @summary_text : String? = nil
+    @coach_key_part : String = ""
     # The what-if line: a game cloned at the ply where the player went
     # off the script, their tried moves on it, and the engine's word on
     # the position they reached. Its engine is its own, closed on exit.
@@ -530,6 +536,7 @@ module Chessclub
       @chat_buffer = Bytes.new(1024)
       start_analysis(depth) if depth > 0
       if coach
+        @coach_key_part = "#{coach.provider}|#{coach.base_url}|#{coach.model}"
         @coach = Coach.new(coach) { CoachContext.of(@game, (@analyst.try(&.verdicts) || {} of Int32 => Verdict), @judgements, @game.ply, @coach_comments, @user.empty? ? nil : @user, what_if_text) }
       else
         @coach_note = "no endpoint configured"
@@ -812,6 +819,20 @@ module Chessclub
       @judgements = Review.of(@game, analyst.verdicts)
     end
 
+    # The comments batch joins the cache once the summary is in too. A
+    # failed batch arrives as an empty hash: caching that would shadow
+    # the game's real comments forever, so only full batches are
+    # written.
+    private def take_into_cache(comments : Hash(Int32, String)) : Nil
+      return unless comments.present?
+
+      key = @cache_key || return
+      summary = @summary_text || return
+
+      AnalysisCache.save(key, summary, comments)
+      @cache_key = nil
+    end
+
     # Takes in whatever answers the coach has finished; asks for a redraw
     # when one arrives, so it shows without another event.
     private def poll_coach(screen : Cui::Frame) : Nil
@@ -822,8 +843,9 @@ module Chessclub
       # animate, and without frames the answer would never be taken in.
       screen.request_frames if coach.thinking?
 
-      while coach.poll
+      while message = coach.poll
         @chat_follow = true
+        @summary_text ||= message.content if message.role == "assistant"
         screen.request_frames
       end
 
@@ -841,6 +863,7 @@ module Chessclub
 
       if comments = coach.poll_comments
         @coach_comments = comments
+        take_into_cache(comments)
         screen.request_frames
       end
     end
@@ -856,6 +879,18 @@ module Chessclub
       return unless coach.messages.empty?
 
       @coach_seeded = true
+      model, _, base = @coach_key_part.partition("|")
+      _, _, base = base.partition("|")
+      key = AnalysisCache.key(model, base, @game, @depth)
+      @cache_key = key
+      if cached = AnalysisCache.load(key)
+        # A review of this game, model and depth happened before: the
+        # answers come back instantly and nothing touches the endpoint.
+        coach.replay(cached.summary)
+        @coach_comments = cached.comments
+        return
+      end
+
       summary = CoachContext.summary(@game, @judgements)
       coach.seed(SUMMARY_QUESTION, summary)
       # The comments get the fullest picture: per-ply facts and, for the

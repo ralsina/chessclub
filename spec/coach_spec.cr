@@ -394,6 +394,14 @@ module Chessclub
       text.should contain("suggest only these")
     end
 
+    it "tells the coach how the game ended" do
+      game = Game.load(SCHOLARS_MATE)
+      game.headers["Termination"] = "ralsina won on time"
+
+      text = CoachContext.of(game, {} of Int32 => Verdict, {} of Int32 => Judgement, 0)
+      text.should contain("How it ended: ralsina won on time")
+    end
+
     it "describes the starting position" do
       game = Game.load(SCHOLARS_MATE)
 

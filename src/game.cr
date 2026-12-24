@@ -187,16 +187,32 @@ module Chessclub
       @headers["Result"]? || "*"
     end
 
-    # How the game ended, once the last move is on the board; nil before.
+    # How the game ended. The board's own verdict once the last move is
+    # on the board; endings off the board — flag, resignation,
+    # agreement — come from the headers and are known at every move, so
+    # the coach can name them while the player browses the start.
     def outcome : String?
-      return unless @ply == size
+      if @ply == size
+        if @position.checkmate?
+          return "#{@position.side_to_move.opposite} wins by checkmate"
+        elsif @position.stalemate?
+          return "Draw by stalemate"
+        elsif @position.drawn?
+          return "Draw by repetition or the fifty-move rule"
+        end
+      end
 
-      if @position.checkmate?
-        "#{@position.side_to_move.opposite} wins by checkmate"
-      elsif @position.stalemate?
-        "Draw by stalemate"
-      elsif @position.drawn?
-        "Draw by repetition or the fifty-move rule"
+      # The board never delivered a verdict: the game ended off it —
+      # flag, resignation, agreement. The headers know how.
+      termination = @headers["Termination"]?.try(&.strip)
+      if termination && !termination.downcase.in?("normal", "")
+        return termination
+      end
+
+      case @headers["Result"]?
+      when "1-0"     then "White wins"
+      when "0-1"     then "Black wins"
+      when "1/2-1/2" then "Draw"
       end
     end
 

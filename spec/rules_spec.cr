@@ -193,6 +193,24 @@ module Chessclub
       parsed.clocks[2].should be_nil
     end
 
+    it "knows how a timeout game ended" do
+      game = Game.load("[Termination \"ralsina won on time\"]\n[Result \"1-0\"]\n\n1. e4 e5 1-0")
+      game.goto(game.size)
+      game.outcome.should eq("ralsina won on time")
+    end
+
+    it "falls back to the result when the termination is generic" do
+      game = Game.load("[Termination \"Normal\"]\n[Result \"0-1\"]\n\n1. e4 e5 0-1")
+      game.goto(game.size)
+      game.outcome.should eq("Black wins")
+    end
+
+    it "knows a resignation from chess.com's wording" do
+      game = Game.load("[Termination \"Bencornus resigned\"]\n[Result \"1-0\"]\n\n1. e4 e5 1-0")
+      game.goto(game.size)
+      game.outcome.should eq("Bencornus resigned")
+    end
+
     it "names the opening from lichess-style headers" do
       headers = %([Opening "Scandinavian Defense"]\n[Variation "Modern Variation"]\n[ECO "B01"]\n)
       game = Game.load(headers + "\n1. e4 d5 2. exd5 Qxd5 1-0")
