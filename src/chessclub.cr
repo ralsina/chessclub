@@ -799,11 +799,13 @@ module Chessclub
       @analyst.try &.verdicts[@game.ply]?
     end
 
-    # A step of one move, forward or back, is shown as the piece gliding;
-    # a jump of more is not.
+    # The move the game just landed on is shown as its piece gliding in
+    # from where it came — stepping or jumping alike. Without it, a
+    # capture from a far corner (a queen that sat on h8 all game, say)
+    # reads as a stray highlight on an empty square.
     private def glide(from_ply : Int32, to_ply : Int32) : Nil
       @flight = nil
-      return unless (to_ply - from_ply).abs == 1 && from_ply >= 0
+      return unless to_ply != from_ply && from_ply >= 0
 
       move = @game.move_at(to_ply > from_ply ? to_ply : from_ply)
       return unless move
