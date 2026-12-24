@@ -80,6 +80,13 @@ make lint     # ameba
 make test-c   # the libchess perft test
 ```
 
+Every push builds binaries on GitHub Actions — a static musl Linux
+build and a macOS one — as workflow artifacts; pushing a `v*` tag
+publishes them as a release. The account's plan has no arm runners,
+so the Linux arm64 build is local: `tools/build-arm64.sh` compiles it
+in an emulated Alpine container (slow but one-shot; needs docker with
+`tonistiigi/binfmt --install arm64`) and drops it in `bin/`.
+
 ## License
 
 MIT
