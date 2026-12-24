@@ -479,6 +479,8 @@ module Chessclub
     @branch_at : Int32 = 0
     @branch_engine : Engine? = nil
     @branch_eval : Evaluation? = nil
+    # Where the what-if board was last drawn, for its glide.
+    @shown_branch_ply : Int32 = -1
     @engine : Engine? = nil
     @analyst : Analyst? = nil
     @judgements : Hash(Int32, Judgement) = {} of Int32 => Judgement
@@ -570,7 +572,7 @@ module Chessclub
       # The list follows the game: whenever the move on the board changes,
       # the list is scrolled so that move is in view.
       if @shown_ply != @game.ply
-        glide(@shown_ply, @game.ply)
+        glide(@game, @shown_ply, @game.ply)
         row = @game.ply // 2
         if @shown_ply >= 0
           # Timed rows are taller, and the rows are butted together with
@@ -583,6 +585,18 @@ module Chessclub
           screen.scroll_to("moves", offset)
         end
         @shown_ply = @game.ply
+      end
+
+      # The what-if line follows its own ply the same way: its move
+      # glides in, and the engine is asked about the position reached.
+      if branch = @branch
+        if @shown_branch_ply != branch.ply
+          glide(branch, @shown_branch_ply, branch.ply)
+          @shown_branch_ply = branch.ply
+          start_branch_eval
+        end
+      else
+        @shown_branch_ply = -1
       end
       @eval_bar.show(@branch_eval.try(&.score) || verdict.try &.score)
 
@@ -627,18 +641,43 @@ module Chessclub
       if clicked
         click(clicked)
       elsif screen.key_pressed?(LibCui::Key::Left)
-        end_what_if
-        @game.back
+        step_back
       elsif screen.key_pressed?(LibCui::Key::Right)
-        end_what_if
-        @game.forward
+        step_forward
       elsif screen.key_pressed?(LibCui::Key::Home)
-        end_what_if
-        @game.to_start
+        to_the_game(:start)
       elsif screen.key_pressed?(LibCui::Key::KeyEnd)
-        end_what_if
-        @game.to_end
+        to_the_game(:end)
       end
+    end
+
+    # One move back. On a what-if line it steps the line, and stepping
+    # off its start hands control back to the game.
+    private def step_back : Nil
+      if branch = @branch
+        if branch.ply.zero?
+          end_what_if
+        else
+          branch.back
+        end
+      else
+        @game.back
+      end
+    end
+
+    # One move forward; on a what-if line, along the line.
+    private def step_forward : Nil
+      if branch = @branch
+        branch.forward
+      else
+        @game.forward
+      end
+    end
+
+    # Left the line for the game itself, at one of its ends.
+    private def to_the_game(where : Symbol) : Nil
+      end_what_if
+      where == :start ? @game.to_start : @game.to_end
     end
 
     # The review behind a spinner until the engine and the coach have
@@ -827,8 +866,9 @@ module Chessclub
         branch = Game.new(start_fen: @game.position.fen)
         @branch = branch
       end
+      # The engine is asked by the frame's follow block, when the line's
+      # ply changes — asking here too would restart the search twice.
       branch.play(move)
-      start_branch_eval
     end
 
     # Back to the script: the what-if line is dropped whole.
@@ -884,15 +924,15 @@ module Chessclub
     # from where it came — stepping or jumping alike. Without it, a
     # capture from a far corner (a queen that sat on h8 all game, say)
     # reads as a stray highlight on an empty square.
-    private def glide(from_ply : Int32, to_ply : Int32) : Nil
+    private def glide(on : Game, from_ply : Int32, to_ply : Int32) : Nil
       @flight = nil
       return unless to_ply != from_ply && from_ply >= 0
 
-      move = @game.move_at(to_ply > from_ply ? to_ply : from_ply)
+      move = on.move_at(to_ply > from_ply ? to_ply : from_ply)
       return unless move
 
       backwards = to_ply < from_ply
-      piece = @game.position.piece_on(backwards ? move.from : move.to)
+      piece = on.position.piece_on(backwards ? move.from : move.to)
       return unless piece
 
       captured_kind = move.captured
@@ -1052,9 +1092,11 @@ module Chessclub
     private def draw_what_if(screen : Cui::Frame) : Nil
       branch = @branch || return
 
+      shown = branch.moves.first(branch.ply)
+      more = shown.size < branch.moves.size ? " …" : ""
       screen.row(gap: 8, align: 1) do
         screen.badge("what if", tone: LibCui::Tone::Warning)
-        screen.text("#{branch.moves.join(" ")} — from move #{@branch_at}",
+        screen.text("#{shown.join(" ")}#{more} — from move #{@branch_at}",
           size: 12, nowrap: true, color: screen.token_color(LibCui::Token::TextSecondary))
         screen.spacer
         end_what_if if screen.button("back to the game")
@@ -1077,6 +1119,19 @@ module Chessclub
         end
         screen.text(note, size: 12, nowrap: true,
           color: screen.token_color(LibCui::Token::TextSecondary))
+
+        # The best-line table: every candidate with the play the engine
+        # expects after it.
+        candidates = evaluation.lines
+        candidates.each do |line|
+          if move = branch.position.from_uci(line.move)
+            plays = CoachContext.continuation_of(branch.position, line)
+            row = "#{San.of(branch.position, move)} (#{line.score})"
+            row += ": #{plays}" unless plays.empty?
+            screen.text(row, size: 12, nowrap: true,
+              color: screen.token_color(LibCui::Token::TextMuted))
+          end
+        end
       else
         screen.text("the engine is thinking…", size: 12, nowrap: true,
           color: screen.token_color(LibCui::Token::TextMuted)) if @depth.positive?
@@ -1213,17 +1268,13 @@ module Chessclub
     private def draw_navigation(screen : Cui::Frame) : Nil
       screen.row(gap: 4) do
         if screen.icon_button(Cui::CUI_ICON_SKIP_BACK, "To the start")
-          end_what_if
-          @game.to_start
+          to_the_game(:start)
         elsif screen.icon_button(Cui::CUI_ICON_CHEVRON_LEFT, "Back a move")
-          end_what_if
-          @game.back
+          step_back
         elsif screen.icon_button(Cui::CUI_ICON_CHEVRON_RIGHT, "Forward a move")
-          end_what_if
-          @game.forward
+          step_forward
         elsif screen.icon_button(Cui::CUI_ICON_SKIP_FORWARD, "To the end")
-          end_what_if
-          @game.to_end
+          to_the_game(:end)
         end
         screen.spacer
         screen.text("step with", nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))

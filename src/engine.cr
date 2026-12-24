@@ -117,19 +117,48 @@ module Chessclub
       @pending = String.new
       @lines = {} of Int32 => Line
       @white_to_move = true
+      @searching = false
       send("uci")
       send("setoption name Threads value #{threads}")
       send("setoption name MultiPV value #{multipv}")
       send("isready")
     end
 
-    # Starts rating `fen`, searching `depth` plies deep.
+    # Starts rating `fen`, searching `depth` plies deep. A second ask
+    # while one is running stops the first: two searches sharing an
+    # engine interleave their info lines and answer with nonsense.
     def evaluate(fen : String, depth : Int32) : Nil
+      stop_searching
       @lines.clear
       @bare_score = nil
       @white_to_move = fen.split(' ')[1]? == "w"
       send("position fen #{fen}")
       send("go depth #{depth}")
+      @searching = true
+    end
+
+    # Waits out a running search, if there is one.
+    private def stop_searching : Nil
+      return unless @searching
+
+      send("stop")
+      deadline = Time.instant + 5.seconds
+      while Time.instant < deadline
+        chunk = read_available
+        break if chunk.nil?
+
+        @pending += chunk
+        while newline = @pending.index('\n')
+          line = @pending[0...newline].strip
+          @pending = @pending[(newline + 1)..]
+          if line.starts_with?("bestmove")
+            @searching = false
+            return
+          end
+        end
+        sleep 5.milliseconds
+      end
+      @searching = false
     end
 
     # Takes in what the engine has printed. Returns the finished
@@ -200,7 +229,12 @@ module Chessclub
     # Takes one line of output; true when it is the end of the evaluation.
     private def take(line : String) : Bool
       take_info(line) if line.starts_with?("info ")
-      line.starts_with?("bestmove")
+      if line.starts_with?("bestmove")
+        @searching = false
+        return true
+      end
+
+      false
     end
 
     private def take_info(line : String) : Nil

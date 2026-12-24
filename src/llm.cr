@@ -543,7 +543,7 @@ module Chessclub
     # SAN: the continuation it gave with the candidate. The line's first
     # move is the candidate itself — played here, not reported, since
     # the caller names it already.
-    private def self.continuation_of(position : Position, line : Line, limit : Int32 = 3) : String
+    def self.continuation_of(position : Position, line : Line, limit : Int32 = 3) : String
       walk = Position.new(position.fen)
       parts = [] of String
       line.pv.first(limit + 1).each_with_index do |uci, index|
