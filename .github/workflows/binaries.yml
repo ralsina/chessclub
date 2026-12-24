@@ -79,6 +79,14 @@ jobs:
   # Best effort: Crystal's Windows support is a preview, and the build
   # needs an msys2 toolchain for the C and C++ of the vendored
   # libraries. Its flakiness must never block the rest.
+  #
+  # State of the chase: msys2 packages ✓, SDL2 .pc path ✓, the source
+  # compiles ✓ (pump rewrite; no POSIX reads; no libvterm/pthread/m
+  # annotations). Linking is the wall: with MSVC (the runner's
+  # default) the mingw-built archives are "invalid or corrupt"; with
+  # CC=gcc crystal 1.22's own compiler crashes in codegen. A Windows
+  # binary needs either a fixed crystal release or a full MSVC+vcpkg
+  # port — a project of its own, like corralon concluded.
   windows:
     runs-on: windows-latest
     continue-on-error: true
