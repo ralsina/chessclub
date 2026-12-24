@@ -111,7 +111,8 @@ module Chessclub
     # What asks CUI for frames while a piece is in flight.
     MOTION_ID = "chessclub.board.motion"
     PLAIN     = LibCui::Color.new(r: 255_u8, g: 255_u8, b: 255_u8, a: 255_u8)
-    HINT      = LibCui::Color.new(r: 120_u8, g: 200_u8, b: 120_u8, a: 110_u8)
+    HINT      = LibCui::Color.new(r: 90_u8, g: 190_u8, b: 90_u8, a: 150_u8)
+    TIP       = LibCui::Color.new(r: 90_u8, g: 190_u8, b: 90_u8, a: 210_u8)
 
     START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR"
 
@@ -285,8 +286,8 @@ module Chessclub
       draw_piece(ui, flying.piece, mover_area) if flying && mover_area
 
       if pointed = hint
-        draw_rect(ui, square_area(pointed[0], cell, left, top), corners, HINT)
-        draw_rect(ui, square_area(pointed[1], cell, left, top), corners, HINT)
+        draw_arrow(ui, square_area(pointed[0], cell, left, top),
+          square_area(pointed[1], cell, left, top))
       end
     end
 
@@ -389,6 +390,50 @@ module Chessclub
             ), color, number, -1)
           end
         end
+      end
+    end
+
+    # The better-move hint as an arrow from the origin square to the
+    # destination: a band of overlapping squares along the line, finished
+    # with a stepped head. CUI has no line primitive, so the squares are
+    # the arrow.
+    private def draw_arrow(ui : Pointer(Void), from : LibCui::Rect, to : LibCui::Rect) : Nil
+      fx = from.x + from.w / 2
+      fy = from.y + from.h / 2
+      dx = to.x + to.w / 2 - fx
+      dy = to.y + to.h / 2 - fy
+      distance = Math.sqrt(dx * dx + dy * dy)
+      return if distance.zero?
+
+      along_x = dx / distance
+      along_y = dy / distance
+      shaft = from.w * 0.14
+      head = from.w * 0.36
+      corners = LibCui::Corners.new
+
+      pos = shaft / 2
+      stop = distance - head * 0.9
+      while pos <= stop
+        half = shaft / 2
+        LibCui.draw_rect(ui, LibCui::Rect.new(
+          x: fx + along_x * pos - half, y: fy + along_y * pos - half,
+          w: shaft, h: shaft,
+        ), corners, HINT)
+        pos += shaft / 2
+      end
+
+      # The head: three squares that shrink toward the tip, more opaque
+      # than the shaft so the point reads.
+      step = head / 3
+      head_w = head
+      3.times do |index|
+        half = head_w / 2
+        center = stop + head * 0.35 + index * step
+        LibCui.draw_rect(ui, LibCui::Rect.new(
+          x: fx + along_x * center - half, y: fy + along_y * center - half,
+          w: head_w, h: head_w,
+        ), corners, TIP)
+        head_w *= 0.62
       end
     end
 
