@@ -593,6 +593,11 @@ module Chessclub
           glide(branch, @shown_branch_ply, branch.ply)
           @shown_branch_ply = branch.ply
           start_branch_eval
+          # The scoresheet follows the line: past the game's rows and
+          # the marker, the line's rows are 36pt each.
+          above = ((@branch_at + 1) // 2) * (@game.clocks.present? ? TIMED_MOVE_ROW_HEIGHT : MOVE_ROW_HEIGHT) + 26
+          offset = {above + ((branch.ply - 1) // 2) * MOVE_ROW_HEIGHT - MOVE_IN_VIEW, 0.0}.max
+          screen.scroll_to("moves", offset)
         end
       else
         @shown_branch_ply = -1
@@ -1069,7 +1074,7 @@ module Chessclub
       return unless branch = @branch
 
       String.build do |io|
-        io << "\nThe player is exploring a what-if: from move #{@branch_at} (the game played #{@game.moves[@branch_at - 1]?}) they played instead: #{branch.moves.join(", ")}."
+        io << "\nThe player is exploring a what-if: from move #{@branch_at} (the game played #{where_it_left(@game)}) they played instead: #{branch.moves.join(", ")}."
         if evaluation = @branch_eval
           io << " The engine rates the what-if position #{evaluation.score}"
           if line = evaluation.lines.first?
@@ -1169,7 +1174,10 @@ module Chessclub
         # enough for button, clock and bar, or they run into the next
         # row's move.
         row_height = @game.clocks.present? ? TIMED_MOVE_ROW_HEIGHT : MOVE_ROW_HEIGHT
-        ((@game.size + 1) // 2).times do |index|
+        # On a what-if line the sheet shows the current line: the game
+        # up to where it diverged, a marker, then the line's own moves.
+        game_rows = @branch ? (@branch_at + 1) // 2 : (@game.size + 1) // 2
+        game_rows.times do |index|
           # Every row the same height, whatever it carries — a badge chip
           # is taller than a line of text — and every other one tinted.
           screen.row(gap: 8, height: row_height,
@@ -1208,6 +1216,59 @@ module Chessclub
                   end
                 end
                 draw_mark(screen, ply)
+              end
+            end
+          end
+        end
+
+        if branch = @branch
+          draw_line_rows(screen, branch)
+        end
+      end
+    end
+
+    # The what-if line's own rows: a divergence marker — where the line
+    # left the script, and what the game played there instead, clicking
+    # it goes back — then the moves tried on the line, numbered the way
+    # the game would have numbered them, each clicked to step there.
+
+    # What the game had played where the line left it: nothing at the
+    # start position, the move otherwise.
+    private def where_it_left(game : Game) : String
+      return "nothing — the game had not started" if @branch_at.zero?
+
+      "the game played #{@game.moves[@branch_at - 1]}"
+    end
+
+    private def draw_line_rows(screen : Cui::Frame, branch : Game) : Nil
+      screen.row(gap: 8, height: 26, align: 1,
+        background_color: screen.token_color(LibCui::Token::SurfaceMuted)) do
+        screen.badge("what if", tone: LibCui::Tone::Warning)
+        screen.text("from move #{@branch_at} — #{where_it_left(@game)}",
+          size: 12, nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
+        screen.spacer
+        end_what_if if screen.button("back")
+      end
+
+      ((branch.size + 1) // 2).times do |index|
+        screen.row(gap: 8, height: MOVE_ROW_HEIGHT,
+          background_color: index.even? ? screen.token_color(LibCui::Token::SurfaceMuted) : nil) do
+          screen.fixed_box(LibCui::Dir::Row, 26, gap: 0) do
+            screen.text("#{(@branch_at + index * 2 + 2) // 2}.", nowrap: true)
+          end
+          [@branch_at + index * 2 + 1, @branch_at + index * 2 + 2].each do |ply|
+            next if ply > @branch_at + branch.size
+
+            san = branch.moves[ply - @branch_at - 1]
+            screen.fixed_box(LibCui::Dir::Row, @layout.cell_w, gap: 6) do
+              screen.fixed_box(LibCui::Dir::Column, @layout.san_w, gap: 2) do
+                screen.row do
+                  current = ply == @branch_at + branch.ply
+                  variant = current ? LibCui::ButtonVariant::Primary : LibCui::ButtonVariant::Ghost
+                  if screen.button("#{san}###bmove-#{ply}", variant: variant)
+                    branch.goto(ply - @branch_at)
+                  end
+                end
               end
             end
           end

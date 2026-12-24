@@ -92,7 +92,7 @@ jobs:
       - uses: msys2/setup-msys2@v2
         with:
           update: true
-          msystem: MINGW64
+          msystem: UCRT64
           path-type: inherit
           install: mingw-w64-x86_64-gcc mingw-w64-x86_64-gcc-libs mingw-w64-x86_64-sdl2 mingw-w64-x86_64-libvterm mingw-w64-x86_64-pkgconf make
       - uses: crystal-lang/install-crystal@v1
