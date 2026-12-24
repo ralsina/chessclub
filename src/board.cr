@@ -124,7 +124,9 @@ module Chessclub
     WHITE_OUTLINE = LibCui::Color.new(r: 50_u8, g: 45_u8, b: 40_u8, a: 255_u8)
     BLACK_FILL    = LibCui::Color.new(r: 65_u8, g: 60_u8, b: 55_u8, a: 255_u8)
     BLACK_OUTLINE = LibCui::Color.new(r: 235_u8, g: 229_u8, b: 215_u8, a: 255_u8)
-    MARK          = LibCui::Color.new(r: 60_u8, g: 50_u8, b: 40_u8, a: 90_u8)
+    MARK          = LibCui::Color.new(r: 90_u8, g: 190_u8, b: 90_u8, a: 110_u8)
+    CAPTURE       = LibCui::Color.new(r: 90_u8, g: 190_u8, b: 90_u8, a: 170_u8)
+    NOTHING       = LibCui::Color.new(r: 0_u8, g: 0_u8, b: 0_u8, a: 0_u8)
 
     # The fonts that have the chess glyphs, most legible first.
     PIECE_FONTS = {
@@ -330,11 +332,35 @@ module Chessclub
 
       return unless square.in?(marks)
 
-      radius = cell_size(area.w, area.h) * 0.16
+      cell = cell_size(area.w, area.h)
       center_x = area.x + area.w / 2
       center_y = area.y + area.h / 2
-      round = LibCui::Corners.new(tl: radius, tr: radius, br: radius, bl: radius)
-      LibCui.draw_rect(ui, LibCui::Rect.new(x: center_x - radius, y: center_y - radius, w: radius * 2, h: radius * 2), round, MARK)
+      if enemy_on?(square)
+        # A capture: a ring around the piece, the way chess.com draws
+        # it, so the eye finds it even under the piece's own texture.
+        inset = area.w * 0.06
+        round = LibCui::Corners.new(tl: area.w * 0.14, tr: area.w * 0.14, br: area.w * 0.14, bl: area.w * 0.14)
+        LibCui.draw_rect_border(ui, LibCui::Rect.new(
+          x: area.x + inset, y: area.y + inset, w: area.w - inset * 2, h: area.h - inset * 2,
+        ), round, NOTHING, CAPTURE, area.w * 0.075)
+      else
+        # A quiet move: a fat translucent dot.
+        radius = area.w * 0.30
+        round = LibCui::Corners.new(tl: radius, tr: radius, br: radius, bl: radius)
+        LibCui.draw_rect(ui, LibCui::Rect.new(
+          x: center_x - radius, y: center_y - radius, w: radius * 2, h: radius * 2,
+        ), round, MARK)
+      end
+    end
+
+    # Whether the square holds a piece of the other side from the one
+    # the player is moving.
+    private def enemy_on?(square : Square) : Bool
+      return false unless from = selected
+      return false unless mover = piece_at(from)
+
+      piece = piece_at(square)
+      !piece.nil? && piece.side != mover.side
     end
 
     # Draws the pieces of the position, except the one in flight (which is
