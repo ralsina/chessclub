@@ -98,7 +98,7 @@ module Chessclub
         cell_w = ((game_w - 52) / 2).to_i.clamp(108, 150)
         san_w = cell_w >= 132 ? 64 : 54
         Layout.new(board, game_w, chat_w, cell_w, san_w,
-          (content_h - 240).clamp(140, 620), (content_h - 178).clamp(100, 620), false)
+          (content_h - 240).clamp(140, 620), (content_h - 178).clamp(100, 2000), false)
       else
         # Board and game on top, the coach in a compact strip below with
         # what is left of the window. The game column keeps its chrome
@@ -106,10 +106,12 @@ module Chessclub
         game_w = (vw - 176 - 320).clamp(280, 460)
         board = {content_h - captured_room - 430, vw - 176 - game_w}.min.clamp(240, 720)
         row_h = {board + 24, 300}.max
-        cell_w = ((game_w - 52) / 2).to_i.clamp(108, 150)
-        san_w = cell_w >= 132 ? 64 : 54
+        # The cell fits inside the move card: number, two cells and the
+        # card's own padding have to add up.
+        cell_w = ((game_w - 62) / 2).to_i.clamp(96, 150)
+        san_w = cell_w >= 118 ? 64 : 48
         Layout.new(board, game_w, vw - 72, cell_w, san_w,
-          (row_h - 210).clamp(110, 560), (content_h - 16 - row_h - 76).clamp(60, 300), true)
+          (row_h - 210).clamp(110, 560), (content_h - row_h - 144).clamp(60, 2000), true)
       end
     end
   end
@@ -915,17 +917,19 @@ module Chessclub
                    elsif @analyst && verdict_for(ply)
                      verdict_for(ply).try &.score.to_s
                    end
-      width = (@layout.cell_w - @layout.san_w - 30 - 12).clamp(26, 64)
+      mark_w = @layout.cell_w >= 130 ? 30 : 26
+      width = (@layout.cell_w - @layout.san_w - mark_w - 12).clamp(24, 64)
       fixed_box(screen, LibCui::Dir::Row, width, gap: 0) do
         if evaluation
           screen.text(evaluation, nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
         end
       end
 
-      fixed_box(screen, LibCui::Dir::Row, 30, gap: 0) do
+      mark_w = @layout.cell_w >= 130 ? 30 : 26
+      fixed_box(screen, LibCui::Dir::Row, mark_w, gap: 0) do
         if judgement
           screen.badge(judgement.label.mark, tone: tone_of(judgement.label),
-            min_width: 30, small: true)
+            min_width: mark_w, small: true)
         end
       end
     end
