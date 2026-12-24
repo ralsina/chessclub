@@ -649,7 +649,7 @@ module Chessclub
 
           # Who has taken what: the pieces are the opponent's own, so no
           # label is needed; the leader shows the difference.
-          screen.row(gap: 8, align: 1) do
+          screen.row(gap: 8) do
             if @captured_w.kinds.present?
               @captured_w.draw(screen, @captured_w.kinds.size * CapturedRow::SIZE + 8)
               screen.text("+#{@material_lead}", nowrap: true,
