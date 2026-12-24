@@ -92,7 +92,12 @@ jobs:
       - uses: msys2/setup-msys2@v2
         with:
           update: true
-          msystem: UCRT64
+          msystem: MINGW64
+          # The environment is deprecated in favor of UCRT64, but the
+          # mingw-w64-x86_64-* packages (and the official Crystal
+          # Windows build) live in /mingw64 — UCRT64's pkg-config would
+          # never see SDL2's .pc file.
+          suppress-deprecation-warnings: msystem-mingw64
           path-type: inherit
           install: mingw-w64-x86_64-gcc mingw-w64-x86_64-gcc-libs mingw-w64-x86_64-sdl2 mingw-w64-x86_64-pkgconf make
       - uses: crystal-lang/install-crystal@v1
