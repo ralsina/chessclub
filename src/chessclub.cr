@@ -934,9 +934,6 @@ module Chessclub
         end
       elsif note = @engine_note
         screen.alert("The engine is off", note, tone: LibCui::Tone::Warning)
-      elsif analyst
-        screen.text("Stockfish judged #{analyst.verdicts.size} positions at depth #{@depth}.",
-          color: screen.token_color(LibCui::Token::TextMuted))
       end
     end
 
