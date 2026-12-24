@@ -98,18 +98,18 @@ module Chessclub
         cell_w = ((game_w - 52) / 2).to_i.clamp(108, 150)
         san_w = cell_w >= 132 ? 64 : 54
         Layout.new(board, game_w, chat_w, cell_w, san_w,
-          (content_h - 240).clamp(140, 620), (content_h - 130).clamp(160, 620), false)
+          (content_h - 240).clamp(140, 620), (content_h - 178).clamp(100, 620), false)
       else
         # Board and game on top, the coach in a compact strip below with
         # what is left of the window. The game column keeps its chrome
         # spare: no engine line, the coach's note as one quiet line.
         game_w = (vw - 176 - 320).clamp(280, 460)
         board = {content_h - captured_room - 430, vw - 176 - game_w}.min.clamp(240, 720)
-        row_h = {board + 24, 330}.max
+        row_h = {board + 24, 300}.max
         cell_w = ((game_w - 52) / 2).to_i.clamp(108, 150)
         san_w = cell_w >= 132 ? 64 : 54
         Layout.new(board, game_w, vw - 72, cell_w, san_w,
-          (row_h - 210).clamp(110, 560), (content_h - 16 - row_h - 76).clamp(90, 300), true)
+          (row_h - 210).clamp(110, 560), (content_h - 16 - row_h - 76).clamp(60, 300), true)
       end
     end
   end
