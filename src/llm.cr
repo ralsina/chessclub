@@ -115,7 +115,12 @@ module Chessclub
     # under the move it actually names. Nothing waits; they arrive
     # through #poll_comments. Asked once; runs on the coach's worker
     # after anything already queued.
-    def request_comments(context : String, moves : Array(String)? = nil) : Nil
+    #
+    # One failed round trip must not cost the whole game its comments:
+    # the request is retried, a little longer apart each time, before it
+    # is given up for empty.
+    def request_comments(context : String, moves : Array(String)? = nil,
+                         retry_wait : Time::Span = 3.seconds) : Nil
       return if @comments_requested
 
       @comments_requested = true
@@ -125,12 +130,26 @@ module Chessclub
           listing = moves.map_with_index { |san, index| "#{index + 1}| #{san}" }.join(" ")
           full = "#{context}\nThe moves by ply: #{listing}"
         end
-        reply = complete(Array(ChatMessage).new, COMMENTS_QUESTION, full, remember: false)
-        comments = Coach.parse_comments(reply.content, moves)
+
+        comments = {} of Int32 => String
+        3.times do |attempt|
+          begin
+            reply = complete(Array(ChatMessage).new, COMMENTS_QUESTION, full, remember: false)
+            comments = Coach.parse_comments(reply.content, moves)
+            break unless comments.empty?
+
+            warn_comments(attempt, "the answer had no usable comment lines")
+          rescue ex : Exception
+            warn_comments(attempt, ex.message || "the request failed")
+          end
+          sleep retry_wait * (attempt + 1) unless attempt == 2
+        end
         @lock.synchronize { @comments_done = comments }
-      rescue
-        @lock.synchronize { @comments_done = {} of Int32 => String }
       end
+    end
+
+    private def warn_comments(attempt : Int32, reason : String) : Nil
+      STDERR.puts "chessclub: the coach's comments came to nothing (attempt #{attempt + 1} of 3): #{reason}"
     end
 
     # The comments that arrived, if any. An empty hash means the endpoint

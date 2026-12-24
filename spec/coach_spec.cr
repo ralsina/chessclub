@@ -210,6 +210,40 @@ module Chessclub
       # The failed exchange is not sent back to the endpoint later.
       server.close
     end
+
+    it "retries the comments when the endpoint fails, then answers" do
+      # Two rate-limit answers before the real one, like a busy plan.
+      hits = Atomic.new(0)
+      server = HTTP::Server.new do |context|
+        context.request.body.try(&.gets_to_end)
+        context.response.content_type = "application/json"
+        if hits.add(1) < 2
+          context.response.status_code = 429
+          context.response.print({"error" => {"message" => "usage limit"}}.to_json)
+        else
+          context.response.print({"choices" => [{"message" => {"role" => "assistant", "content" => "1| patient play\n"}}]}.to_json)
+        end
+      end
+      address = server.bind_tcp(0)
+      spawn { server.listen }
+
+      coach = Coach.new(Coach::Config.new("http://127.0.0.1:#{address.port}/v1", "test-model", nil)) { "now" }
+      coach.request_comments("the whole game", ["e4"], retry_wait: 5.milliseconds)
+
+      comments = nil
+      2000.times do
+        comments = coach.poll_comments
+        break if comments
+
+        sleep 5.milliseconds
+      end
+      raise "the comments never arrived" unless comments
+
+      comments[1]?.should eq("patient play")
+      hits.get.should eq(3)
+
+      server.close
+    end
   end
 
   describe CoachContext do
