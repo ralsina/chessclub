@@ -1,13 +1,15 @@
 require "./chesscom"
+require "./lichess"
 
 module Chessclub
-  # The screen that opens a game: the player's latest games on chess.com,
-  # fetched while the user watches, with an import for everything else.
+  # The screen that opens a game: the player's latest games on one of
+  # the chess sites, fetched while the user watches, with an import for
+  # everything else.
   class Picker
-    @games : Array(Chesscom::Summary)? = nil
+    @games : Array(Summary)? = nil
     @failed : String? = nil
     # The fetch runs in its own execution context; its answer waits here.
-    @loaded : Array(Chesscom::Summary)? = nil
+    @loaded : Array(Summary)? = nil
     @failed_pending : String? = nil
     @lock = Mutex.new
     @worker : Fiber::ExecutionContext::Parallel
@@ -19,7 +21,7 @@ module Chessclub
     @import_error : String? = nil
     @mark : PieceMark
 
-    def initialize(@user : String)
+    def initialize(@user : String, @source : String = "chesscom")
       @worker = Fiber::ExecutionContext::Parallel.new("picker", 1)
       @import_buffer = Bytes.new(16384)
       @mark = PieceMark.new(PieceSet.open(PieceSet::BUNDLED), Piece.from_fen('N'))
@@ -28,6 +30,11 @@ module Chessclub
 
     def user : String
       @user
+    end
+
+    # The site the picker is shopping at, for the messages.
+    private def site : String
+      @source == "lichess" ? "lichess" : "chess.com"
     end
 
     # Asks for the player's latest games; nothing waits for it.
@@ -39,7 +46,7 @@ module Chessclub
         @failed_pending = nil
       end
       @worker.spawn do
-        games = Chesscom.latest(@user)
+        games = @source == "lichess" ? Lichess.latest(@user) : Chesscom.latest(@user)
         @lock.synchronize { @loaded = games }
       rescue ex : Exception
         @lock.synchronize { @failed_pending = ex.message }
@@ -107,7 +114,7 @@ module Chessclub
       elsif loading?
         screen.row(gap: 8) do
           screen.spinner(14)
-          screen.text("Fetching @#{@user.downcase}'s latest games…",
+          screen.text("Fetching @#{@user.downcase}'s latest games on #{site}…",
             nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
         end
       elsif (games = @games) && games.empty?
@@ -126,7 +133,7 @@ module Chessclub
       end
     end
 
-    private def draw_game(screen : Cui::Frame, game : Chesscom::Summary) : Nil
+    private def draw_game(screen : Cui::Frame, game : Summary) : Nil
       clicked = screen.card(clickable: true, pad_x: 10, pad_y: 6) do
         screen.row(gap: 10) do
           screen.text(game.played_at, nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))

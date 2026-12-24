@@ -64,7 +64,7 @@ module Chessclub
 
     it "refuses to pick from an empty month" do
       expect_raises(Chesscom::Error, "no games yet") do
-        Chesscom.select_latest([] of Chesscom::Summary, 40)
+        Chesscom.select_latest([] of Summary, 40)
       end
     end
 

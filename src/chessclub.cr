@@ -18,7 +18,7 @@ module Chessclub
     Usage:
       chessclub --demo [--pieces=<set>] [--depth=<plies>] [--width=<points>] [--height=<points>] [--print-config]
       chessclub <pgn> [--pieces=<set>] [--depth=<plies>] [--width=<points>] [--height=<points>] [--print-config]
-      chessclub [--user=<name>] [--pieces=<set>] [--depth=<plies>] [--width=<points>] [--height=<points>] [--print-config]
+      chessclub [--user=<name>] [--source=<site>] [--pieces=<set>] [--depth=<plies>] [--width=<points>] [--height=<points>] [--print-config]
       chessclub --list-pieces
       chessclub [--print-config]
       chessclub -h | --help
@@ -39,8 +39,10 @@ module Chessclub
                             chat API, e.g. https://api.z.ai/api/paas/v4.
       --llm-model=<model>   The model to ask, e.g. glm-5.3-flash.
       --llm-api-key=<key>   The endpoint's key, when it asks for one.
-      --user=<name>    Open the latest games of this chess.com player to
-                       pick from. Defaults to the `user` setting.
+      --user=<name>    Open the latest games of this player to pick
+                       from. Defaults to the `user` setting.
+      --source=<site>  Which site to open the latest games of: chesscom
+                       or lichess [default: chesscom].
       --width=<points>   How wide to open the window [default: 1480].
       --height=<points>  How tall to open the window [default: 840]. The
                          layout follows the window, however it is resized.
@@ -172,6 +174,11 @@ module Chessclub
     end
   end
 
+  # Which site the games are fetched from, as the options say.
+  private def self.source_of(options : Docopt::ConfigOptions) : String
+    options.string?("--source") || "chesscom"
+  end
+
   # The review of one game, opened with whatever the player is known as.
   private def self.review_window(game : Game, pieces : PieceSet, depth : Int32,
                                  coach : Coach::Config?, user : String?) : Window
@@ -203,7 +210,7 @@ module Chessclub
         window = review_window(Game.load(game_text), pieces, depth, coach, user)
         app.run { |screen| window.frame(screen) }
       elsif user
-        shell = Shell.new(user, pieces, depth, coach)
+        shell = Shell.new(user, pieces, depth, coach, source_of(options))
         app.run { |screen| shell.frame(screen) }
         shell.close
       else
@@ -313,8 +320,9 @@ module Chessclub
   # What is on screen: the games to pick from, and the one being
   # reviewed, until the player goes back to the list.
   class Shell
-    def initialize(@user : String, @pieces : PieceSet, @depth : Int32, @coach : Coach::Config?)
-      @picker = Picker.new(@user)
+    def initialize(@user : String, @pieces : PieceSet, @depth : Int32, @coach : Coach::Config?,
+                   @source : String = "chesscom")
+      @picker = Picker.new(@user, @source)
     end
 
     def frame(screen : Cui::Frame) : Nil

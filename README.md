@@ -12,9 +12,10 @@ one window. The layout follows the window, from wide to tall-and-narrow:
 
 ## What you get
 
-- **Your games, no copy-paste** — it opens your latest chess.com games to pick
-  from (the public API, read-only, your username in the config), and takes any
-  PGN by path or pasted into the import dialog.
+- **Your games, no copy-paste** — it opens your latest games on chess.com or
+  lichess to pick from (`--source`, chess.com by default; both public APIs,
+  read-only, your username in the config), and takes any PGN by path or
+  pasted into the import dialog.
 - **chess.com-style grading** — every move classified from Stockfish's
   expected points (Brilliant, Great, Best, Excellent, Good, Miss, Inaccuracy,
   Mistake, Blunder) with the marks on the scoresheet.
@@ -61,10 +62,11 @@ shards build
 ./bin/chessclub game.pgn   # a PGN file
 ```
 
-Useful flags: `--user <name>` (whose games to open), `--depth <plies>` (how
-deep Stockfish looks; `0` turns it off), `--pieces <set>`, `--width <points>`
-and `--height <points>`. The arrow keys step through the game. Piece sets
-beyond the bundled Staunty go in `~/.config/chessclub/pieces/<name>/`.
+Useful flags: `--user <name>` (whose games to open), `--source <site>`
+(chesscom or lichess), `--depth <plies>` (how deep Stockfish looks; `0` turns
+it off), `--pieces <set>`, `--width <points>` and `--height <points>`. The
+arrow keys step through the game. Piece sets beyond the bundled Staunty go
+in `~/.config/chessclub/pieces/<name>/`.
 
 ## Development
 

@@ -1,6 +1,8 @@
 require "json"
 require "http/client"
 
+require "./summary"
+
 module Chessclub
   # The public chess.com API: a player's finished games, month by month.
   # Read-only, no login. Ask politely: one request at a time (parallel
@@ -9,37 +11,6 @@ module Chessclub
     USER_AGENT = "chessclub #{Chessclub::VERSION} (https://github.com/ralsina/chessclub)"
 
     class Error < Exception
-    end
-
-    # How a game ended for each side, as chess.com words it.
-    DRAWS = %w[agreed repetition stalemate insufficient 50move timevsinsufficient]
-
-    # One finished game, as an archive month reports it.
-    record Summary, url : String, white : String, black : String,
-      white_result : String, black_result : String, time_class : String,
-      rated : Bool, end_time : Int64, pgn : String do
-      # The side `username` played in this game.
-      def side_of(username : String) : Symbol
-        white.downcase == username.downcase ? :white : :black
-      end
-
-      def opponent_of(username : String) : String
-        side_of(username) == :white ? black : white
-      end
-
-      # How the game ended for `username`: won, lost, or drawn.
-      def outcome_of(username : String) : Symbol
-        result = side_of(username) == :white ? white_result : black_result
-        return :win if result == "win"
-        return :draw if DRAWS.includes?(result)
-
-        :loss
-      end
-
-      # When it was played, as "2026-12-01 21:14".
-      def played_at : String
-        Time.unix(end_time).to_s("%Y-%m-%d %H:%M")
-      end
     end
 
     # The body of a GET, or an Error that says what went wrong.
