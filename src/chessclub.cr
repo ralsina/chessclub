@@ -827,9 +827,20 @@ module Chessclub
         screen.request_frames
       end
 
+      # The review opens once the engine has judged and the coach's
+      # opening words have arrived (or errored). The per-move comments
+      # keep loading in the background and fill the balloons as they
+      # land — holding the game hostage to a slow batch cost minutes of
+      # spinner per retry.
+      unless @ready
+        if (@analyst.nil? || @analyst.try(&.finished?)) && !coach.messages.empty?
+          @ready = true
+          screen.request_frames
+        end
+      end
+
       if comments = coach.poll_comments
         @coach_comments = comments
-        @ready = true
         screen.request_frames
       end
     end

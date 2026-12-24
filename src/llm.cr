@@ -230,7 +230,9 @@ module Chessclub
       # the error through.
       client = HTTP::Client.new(uri)
       client.connect_timeout = 15.seconds
-      client.read_timeout = 150.seconds
+      # The comments batch asks for a line per move of the whole game:
+      # under pool load that generation can outlast a couple of minutes.
+      client.read_timeout = 300.seconds
       response = client.post(uri.request_target, headers: headers,
         body: {model: @config.model, messages: turns}.to_json)
       unless response.success?
@@ -285,7 +287,9 @@ module Chessclub
       uri = URI.parse(@config.base_url)
       client = HTTP::Client.new(uri)
       client.connect_timeout = 15.seconds
-      client.read_timeout = 150.seconds
+      # The comments batch asks for a line per move of the whole game:
+      # under pool load that generation can outlast a couple of minutes.
+      client.read_timeout = 300.seconds
       response = client.post(uri.request_target, headers: headers, body: body)
       unless response.success?
         raise Error.new("HTTP #{response.status_code} from chatjimmy.ai")
