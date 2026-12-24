@@ -20,6 +20,8 @@ module Chessclub
     @import_buffer : Bytes
     @import_error : String? = nil
     @mark : PieceMark
+    # The settings gear in the header was clicked this frame.
+    @settings_requested : Bool = false
 
     def initialize(@user : String, @source : String = "chesscom")
       @worker = Fiber::ExecutionContext::Parallel.new("picker", 1)
@@ -30,6 +32,12 @@ module Chessclub
 
     def user : String
       @user
+    end
+
+    def settings_requested? : Bool
+      asked = @settings_requested
+      @settings_requested = false
+      asked
     end
 
     # The site the picker is shopping at, for the messages.
@@ -95,6 +103,7 @@ module Chessclub
         screen.spacer
         screen.spinner(16) if loading?
         screen.badge("@#{@user.downcase}", tone: LibCui::Tone::Info)
+        @settings_requested = true if screen.icon_button(Cui::CUI_ICON_SETTINGS, "Settings")
         screen.badge("v#{VERSION}", tone: LibCui::Tone::Neutral)
       end
     end

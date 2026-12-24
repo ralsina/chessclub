@@ -4,6 +4,7 @@ require "./board"
 require "./game"
 require "./openings"
 require "./cache"
+require "./settings"
 require "./version"
 require "./demo"
 require "./piece_set"
@@ -185,15 +186,25 @@ module Chessclub
   # The coach to ask, as the options say: chatjimmy.ai's free chat when
   # picked by name, an OpenAI-compatible endpoint otherwise.
   private def self.coach_config_of(options : Docopt::ConfigOptions) : Coach::Config?
-    provider = (options.string?("--llm-provider") || "openai").downcase
+    coach_from((options.string?("--llm-provider") || "openai"),
+      options.string?("--llm-base-url"),
+      options.string?("--llm-model"),
+      options.string?("--llm-api-key"))
+  end
+
+  # The coach config for a set of settings: the coach_from rules are the
+  # settings window's too.
+  def self.coach_from(provider : String, base_url : String?, model : String?,
+                      api_key : String?) : Coach::Config?
+    provider = provider.downcase
     if provider == "jimmy" || provider == "chatjimmy"
       return Coach::Config.new("https://chatjimmy.ai/api/chat",
-        options.string?("--llm-model") || "llama3.1-8B", nil, provider: "jimmy")
+        model || "llama3.1-8B", nil, provider: "jimmy")
     end
 
-    base_url = options.string?("--llm-base-url")
-    model = options.string?("--llm-model")
-    Coach::Config.new(base_url, model, options.string?("--llm-api-key")) if base_url && model
+    if base_url && model && !base_url.empty? && !model.empty?
+      Coach::Config.new(base_url, model, api_key)
+    end
   end
 
   # Which site the games are fetched from, as the options say.
@@ -339,8 +350,11 @@ module Chessclub
   # What is on screen: the games to pick from, and the one being
   # reviewed, until the player goes back to the list.
   class Shell
+    @settings : SettingsScreen? = nil
+    @pieces_name : String
+
     def initialize(@user : String, @pieces : PieceSet, @depth : Int32, @coach : Coach::Config?,
-                   @source : String = "chesscom")
+                   @source : String = "chesscom", @pieces_name : String = PieceSet::BUNDLED)
       @picker = Picker.new(@user, @source)
     end
 
@@ -350,9 +364,16 @@ module Chessclub
           review.close
           @review = nil
         end
+      elsif settings = @settings
+        if settings.frame(screen) == :back
+          @settings = nil
+          @picker = Picker.new(@user, @source)
+        end
       elsif picker = @picker
         if text = picker.frame(screen)
           @review = Window.new(Game.load(text), @pieces, @depth, @coach, backable: true, user: @user)
+        elsif picker.settings_requested?
+          open_settings
         end
       end
     end
@@ -360,6 +381,28 @@ module Chessclub
     def close : Nil
       @review.try(&.close)
       @review = nil
+    end
+
+    private def open_settings : Nil
+      @settings = SettingsScreen.new(@user, @source, @depth, @pieces_name, @coach) do |values|
+        apply_settings(values)
+      end
+    end
+
+    # What the settings screen saved: the in-memory values move over so
+    # the next game and the games list use them, and the file gains the
+    # same values merged into whatever else it holds.
+    def apply_settings(values : SettingsScreen::Values) : Nil
+      @user = values.user
+      @source = values.source
+      @depth = values.depth
+      if PieceSet.available.includes?(values.pieces_name)
+        @pieces_name = values.pieces_name
+        @pieces = PieceSet.open(values.pieces_name)
+      end
+      @coach = Chessclub.coach_from(values.provider, values.base_url.presence,
+        values.model.presence, values.api_key.presence)
+      @picker = Picker.new(@user, @source)
     end
   end
 
