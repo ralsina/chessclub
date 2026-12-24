@@ -444,6 +444,9 @@ module Chessclub
     # whether to bring it to the top of the view.
     @chat_last_top : Float64 = 0.0
     @chat_follow : Bool = false
+    # The review stays behind a spinner until the engine and the coach
+    # have both finished reading, so the feedback is complete.
+    @ready : Bool = false
     # What fits the window right now.
     @layout : Layout
     @chat_buffer : Bytes
@@ -460,6 +463,7 @@ module Chessclub
         @coach = Coach.new(coach) { CoachContext.of(@game, (@analyst.try(&.verdicts) || {} of Int32 => Verdict), @judgements, @game.ply, @coach_comments) }
       else
         @coach_note = "no endpoint configured"
+        @ready = true
       end
       @backable = backable
       open_the_conversation if @analyst.nil?
@@ -483,12 +487,17 @@ module Chessclub
     end
 
     def frame(screen : Cui::Frame) : Symbol
-      clicked : Square? = nil
-      back = false
       viewport = screen.viewport_size
       @layout = Layout.of(viewport.x.to_i, viewport.y.to_i)
       poll_analysis(screen)
       poll_coach(screen)
+      unless @ready
+        draw_blocked(screen)
+        return :stay
+      end
+
+      clicked : Square? = nil
+      back = false
 
       # The list follows the game: whenever the move on the board changes,
       # the list is scrolled so that move is in view.
@@ -536,6 +545,34 @@ module Chessclub
       end
 
       back ? :back : :stay
+    end
+
+    # The review behind a spinner until the engine and the coach have
+    # both read the game: nothing else is drawn, so nothing else reacts.
+    private def draw_blocked(screen : Cui::Frame) : Nil
+      draw_header(screen)
+      screen.separator
+      viewport = screen.viewport_size
+      screen.column(pad: 20, height: viewport.y.to_i - 56) do
+        screen.spacer
+        screen.row(gap: 14, align: 1) do
+          @robot.draw(screen)
+          screen.spinner(18)
+          screen.text(ready_stage, nowrap: true,
+            color: screen.token_color(LibCui::Token::TextSecondary))
+        end
+        screen.spacer
+      end
+    end
+
+    # Which of the two readers is still working.
+    private def ready_stage : String
+      analyst = @analyst
+      if analyst && analyst.running?
+        return "Judging the moves with Stockfish — #{analyst.verdicts.size} of #{analyst.total + 1}…"
+      end
+
+      "The coach is reading the game…"
     end
 
     # The board in its frame, with the evaluation bar beside it and the
@@ -652,6 +689,7 @@ module Chessclub
 
       if comments = coach.poll_comments
         @coach_comments = comments
+        @ready = true
         screen.request_frames
       end
     end

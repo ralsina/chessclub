@@ -171,8 +171,14 @@ module Chessclub
 
       headers = HTTP::Headers{"Content-Type" => "application/json"}
       headers["Authorization"] = "Bearer #{@config.api_key}" if @config.api_key
-      url = "#{@config.base_url.rstrip('/')}/chat/completions"
-      response = HTTP::Client.post(url, headers: headers, body: {model: @config.model, messages: turns}.to_json)
+      uri = URI.parse("#{@config.base_url.rstrip('/')}/chat/completions")
+      # A hung endpoint must not hold the review hostage: give up and let
+      # the error through.
+      client = HTTP::Client.new(uri)
+      client.connect_timeout = 15.seconds
+      client.read_timeout = 150.seconds
+      response = client.post(uri.request_target, headers: headers,
+        body: {model: @config.model, messages: turns}.to_json)
       unless response.success?
         raise Error.new("HTTP #{response.status_code} from #{@config.base_url}: #{error_of(response.body)}")
       end
