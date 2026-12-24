@@ -152,13 +152,13 @@ module Chessclub
     # A move to point out, like the one the engine would have played: an
     # arrow from one square to the other.
     property hint : Tuple(Square, Square)? = nil
-    # The hint arrow's rasterized texture, and the move and board size it
-    # was rendered for. The board is rebuilt every frame, so whoever owns
-    # the board longer carries these back and forth across frames; left
-    # here, the texture would be re-uploaded (and its elders leaked) on
-    # every frame until the driver refuses new ones.
-    property arrow_texture : LibCui::Texture = 0
-    property arrow_key : Tuple(Square, Square, Int32)? = nil
+    # The hint arrows' textures, cached by move and board size and owned
+    # by whoever keeps the board longer (the window): a board lives one
+    # frame, and a texture uploaded per frame leaks until the driver
+    # refuses new ones. Capped: the oldest arrow is destroyed when the
+    # cache outgrows its dozen.
+    ARROW_CACHE_MAX = 12
+    property arrow_cache = Hash(Tuple(Square, Square, Int32), LibCui::Texture).new
 
     def initialize(fen : String = START)
       reset(fen)
@@ -433,13 +433,20 @@ module Chessclub
                            from : Square, to : Square) : Nil
       bucket = ((board / 16.0).ceil.to_i * 16).clamp(16, 1024)
       key = {from, to, bucket}
-      if key != @arrow_key
-        LibCui.image_destroy(ui, @arrow_texture) unless @arrow_texture.zero?
-        @arrow_texture = LibCui.image_create(ui, bucket, bucket, render_arrow(bucket, from, to))
-        @arrow_key = key
+      cache = @arrow_cache || return
+
+      texture = cache[key]?
+      unless texture
+        texture = LibCui.image_create(ui, bucket, bucket, render_arrow(bucket, from, to))
+        cache[key] = texture
+        while cache.size > ARROW_CACHE_MAX
+          oldest = cache.first_key
+          LibCui.image_destroy(ui, cache[oldest])
+          cache.delete(oldest)
+        end
       end
 
-      LibCui.draw_image(ui, @arrow_texture,
+      LibCui.draw_image(ui, texture,
         LibCui::Rect.new(x: left, y: top, w: board, h: board),
         LibCui::Rect.new(x: 0, y: 0, w: 1, h: 1), LibCui::Corners.new, PLAIN)
     end

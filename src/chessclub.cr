@@ -466,9 +466,8 @@ module Chessclub
     @selected : Square? = nil
     @shown_ply : Int32 = -1
     @flight : Flight? = nil
-    # The hint arrow's texture outlives the per-frame Board: see Board.
-    @hint_texture : LibCui::Texture = 0
-    @hint_key : Tuple(Square, Square, Int32)? = nil
+    # The hint arrows' texture cache outlives the per-frame Board.
+    @arrow_cache = Hash(Tuple(Square, Square, Int32), LibCui::Texture).new
     # The opening, when the headers are silent and the explorer knows.
     @openings : Openings::Lookup
     @opening_label : String? = nil
@@ -946,8 +945,7 @@ module Chessclub
       board.piece_set = @pieces
       board.flight = @flight
       board.last_move = (@branch || @game).last_move.try { |move| {move.from, move.to} }
-      board.arrow_texture = @hint_texture
-      board.arrow_key = @hint_key
+      board.arrow_cache = @arrow_cache
       if from = @selected
         board.selected = from
         board.marks = position.legal_moves.select { |move| move.from == from }.map(&.to)
@@ -964,8 +962,6 @@ module Chessclub
         board.hint = {better.from, better.to}
       end
       area = board.draw(screen, @layout.board)
-      @hint_texture = board.arrow_texture
-      @hint_key = board.arrow_key
       area
     end
 
