@@ -50,14 +50,13 @@ jobs:
   # Wayland users run, and the only one mac can use without an
   # Objective-C compile of the amalgamation.
   macos:
+    # macos-latest: arm64. The Intel mac runners are gone.
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-14
+          - runner: macos-latest
             arch: arm64
-          - runner: macos-13
-            arch: amd64
     runs-on: ${{ matrix.runner }}
     env:
       CUI_BACKEND: sdl2

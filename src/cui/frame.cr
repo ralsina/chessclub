@@ -420,7 +420,12 @@ module Cui
       # own memory — which the collector does not scan. Whatever is behind
       # it is kept here until the first canvas of the next frame lets go.
       if @canvas_users_hot
-        @canvas_users.clear
+        # Keep the previous generation alive too: if the render pipeline
+        # paints a frame after the next one's build began, its paint
+        # callbacks would otherwise walk memory already handed back.
+        @canvas_users_prev.clear
+        @canvas_users_prev = @canvas_users
+        @canvas_users = [] of Void*
         @canvas_users_hot = false
       end
       @canvas_users << user unless user.null?
@@ -430,6 +435,7 @@ module Cui
 
     # The boxes passed to canvases of the frame being painted.
     @canvas_users : Array(Void*) = [] of Void*
+    @canvas_users_prev : Array(Void*) = [] of Void*
     @canvas_users_hot : Bool = false
 
     # Asks for the next frame to come at once, for as long as this is
