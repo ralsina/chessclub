@@ -1,0 +1,78 @@
+# Chessclub
+
+A native desktop app for reviewing your chess games: the board, Stockfish's
+opinion of every move, and a coach that talks with you about them.
+
+![Reviewing a game](docs/review.png)
+
+Built with Crystal on the CUI toolkit (vendored in `ext/`) — no web stack,
+one window. The layout follows the window, from wide to tall-and-narrow:
+
+![A narrow window](docs/narrow.png)
+
+## What you get
+
+- **Your games, no copy-paste** — it opens your latest chess.com games to pick
+  from (the public API, read-only, your username in the config), and takes any
+  PGN by path or pasted into the import dialog.
+- **chess.com-style grading** — every move classified from Stockfish's
+  expected points (Brilliant, Great, Best, Excellent, Good, Miss, Inaccuracy,
+  Mistake, Blunder) with the marks on the scoresheet.
+- **The numbers around the board** — an evaluation bar, the engine's better
+  move drawn as an arrow, captured material under the board, and for timed
+  games the clock left after every move with a bar that drains with it.
+- **A coach that explains instead of invents** — it is handed the engine's
+  top moves *and the lines it expects after them*, what each move captured,
+  checks and mates, and the verdict on the move you are looking at; it is
+  told to only suggest moves from those lines, and to say so when the move
+  it wants is not there. Step through the moves for its remarks, or ask it
+  anything in the chat.
+
+## The coach
+
+Any OpenAI-compatible chat endpoint works — coach, summary and per-move
+comments are ordinary `chat/completions` calls. With none configured,
+everything else still works and the coach panel says it is off.
+
+Settings come from the command line, then `CHESSCLUB_*` environment
+variables, then a YAML file, then the defaults; `--print-config` prints what
+it settled on. The file lives at `~/.config/chessclub/config.yml`:
+
+```yaml
+user: ralsina
+llm-base-url: https://api.z.ai/api/coding/paas/v4
+llm-model: glm-5.3-flash
+llm-api-key: your key here
+```
+
+## Building and running
+
+You need Crystal ≥ 1.16.3, a C++ compiler (the vendored libchess builds
+during compilation), and Stockfish where `CHESSCLUB_STOCKFISH` points or on
+your `$PATH`.
+
+```
+shards install
+shards build
+./bin/chessclub            # your latest games, if `user` is set
+./bin/chessclub --demo     # the Immortal Game, ready to review
+./bin/chessclub game.pgn   # a PGN file
+```
+
+Useful flags: `--user <name>` (whose games to open), `--depth <plies>` (how
+deep Stockfish looks; `0` turns it off), `--pieces <set>`, `--width <points>`
+and `--height <points>`. The arrow keys step through the game. Piece sets
+beyond the bundled Staunty go in `~/.config/chessclub/pieces/<name>/`.
+
+## Development
+
+```
+make          # build, libchess perft, specs
+make spec     # crystal spec
+make lint     # ameba
+make test-c   # the libchess perft test
+```
+
+## License
+
+MIT
