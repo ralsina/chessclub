@@ -17,18 +17,27 @@
 # The vendored library is compiled right here, at compile time: idempotent
 # (it only rebuilds when cui.c/cui.h changed), and it makes plain
 # `shards build` work from a clean checkout.
-{{ `#{__DIR__}/../../ext/cui/build.sh` }}
+{{ `sh #{__DIR__}/../../ext/cui/build.sh` }}
 {% if env("CUI_BACKEND") == "sdl2" %}
   # The Wayland-native SDL2 backend (build.sh got the same env var).
   {% sdl2_libs = `pkg-config --libs sdl2`.chomp %}
   @[Link(ldflags: "#{__DIR__}/../../ext/cui/libcui.a {{ sdl2_libs }}")]
+{% elsif flag?(:windows) %}
+  # The vendored CUI's own Win32 backend. The archive must come first,
+  # as with the X11 line below.
+  @[Link(ldflags: "#{__DIR__}/../../ext/cui/libcui.a -lgdi32 -luser32 -lwinmm -ldwmapi -lole32 -luuid -limm32 -lshcore -lcomdlg32")]
 {% else %}
   # The archive must come before -lX11 in the link line: with --as-needed
   # (Ubuntu's default) a -lX11 seen before the archive is discarded as
   # unused, and the archive's own X11 references then fail to resolve.
-  @[Link(ldflags: "#{__DIR__}/../../ext/cui/libcui.a -lX11")]
+  # The static build needs the same courtesy down the chain: libX11's
+  # archive calls into xcb, and xcb into Xau and Xdmcp.
+  @[Link(ldflags: "#{__DIR__}/../../ext/cui/libcui.a -lX11 -lxcb -lXau -lXdmcp")]
 {% end %}
-@[Link("dl")]
+# Windows has no libdl; Crystal reaches LoadLibrary without it.
+{% unless flag?(:windows) %}
+  @[Link("dl")]
+{% end %}
 @[Link("m")]
 @[Link("pthread")]
 lib LibCui

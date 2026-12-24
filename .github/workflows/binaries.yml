@@ -1,0 +1,138 @@
+name: Binaries
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  # Static musl binaries, one per architecture, built in the official
+  # Alpine Crystal image — the same recipe works locally.
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ${{ matrix.arch == 'amd64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
+    container: crystallang/crystal:1.22.1-alpine
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build tools and static libraries
+        # Alpine ships no static Xau, so that one little library is
+        # built from source into the linker's path.
+        run: |
+          apk add --no-cache g++ meson ninja xorgproto \
+            libx11-dev libx11-static libxcb-dev libxcb-static libxdmcp-dev libvterm-dev
+          wget -qO- https://www.x.org/releases/individual/lib/libXau-1.0.12.tar.gz | tar xz
+          cd libXau-1.0.12
+          meson setup build -Ddefault_library=both >/dev/null
+          ninja -C build >/dev/null
+          cp build/libXau.a /usr/lib/libXau.a
+      - name: Install shards
+        run: shards install
+      - name: Specs
+        run: crystal spec
+      - name: Build
+        run: |
+          mkdir -p bin
+          crystal build --static src/chessclub.cr -o bin/chessclub-linux-${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chessclub-linux-${{ matrix.arch }}
+          path: bin/chessclub-linux-${{ matrix.arch }}
+          if-no-files-found: error
+
+  # The vendored CUI's SDL2 backend everywhere but Linux: the same one
+  # Wayland users run, and the only one mac can use without an
+  # Objective-C compile of the amalgamation.
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-14
+            arch: arm64
+          - runner: macos-13
+            arch: amd64
+    runs-on: ${{ matrix.runner }}
+    env:
+      CUI_BACKEND: sdl2
+    steps:
+      - uses: actions/checkout@v4
+      - name: Libraries
+        run: brew install sdl2 pkg-config libvterm
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: "1.22.1"
+      - name: Install shards
+        run: shards install
+      - name: Build
+        run: |
+          mkdir -p bin
+          crystal build src/chessclub.cr -o bin/chessclub-macos-${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chessclub-macos-${{ matrix.arch }}
+          path: bin/chessclub-macos-${{ matrix.arch }}
+          if-no-files-found: error
+
+  # Best effort: Crystal's Windows support is a preview, and the build
+  # needs an msys2 toolchain for the C and C++ of the vendored
+  # libraries. Its flakiness must never block the rest.
+  windows:
+    runs-on: windows-latest
+    continue-on-error: true
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      CUI_BACKEND: sdl2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          update: true
+          msystem: MINGW64
+          path-type: inherit
+          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-gcc-libs mingw-w64-x86_64-sdl2 mingw-w64-x86_64-libvterm mingw-w64-x86_64-pkgconf make
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: "1.22.1"
+      - name: Install shards
+        run: shards install
+      - name: Build
+        run: |
+          mkdir -p bin
+          crystal build src/chessclub.cr -o bin/chessclub-windows-amd64.exe
+      - name: Bundle the DLLs the binary drags along
+        run: |
+          mkdir -p bundle
+          cp bin/chessclub-windows-amd64.exe bundle/
+          ldd bin/chessclub-windows-amd64.exe 2>/dev/null | awk '/mingw64/ {print $3}' | while read -r dll; do cp "$dll" bundle/ 2>/dev/null || true; done
+          ls bundle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chessclub-windows-amd64
+          path: bundle/
+          if-no-files-found: ignore
+
+  # A tag v* turns the artifacts of this push into a release.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, macos, windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la dist
+          gh release create "${{ github.ref_name }}" dist/* --title "${{ github.ref_name }}" --generate-notes

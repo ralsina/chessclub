@@ -9,9 +9,12 @@ module Chessclub
   # when one of its sources changed, so `shards build` works from a clean
   # checkout. The link annotations go before the lib, where Crystal reads
   # them.
-  {{ `#{__DIR__}/../ext/libchess/build.sh` }}
-  @[Link(ldflags: "#{__DIR__}/../ext/libchess/libchess.a")]
-  @[Link("stdc++")]
+  {{ `sh #{__DIR__}/../ext/libchess/build.sh` }}
+  # The archive must come before -lstdc++: plain @[Link] flags are
+  # emitted before ldflags annotations, and with --static a -lstdc++
+  # that precedes the archive is discarded before its symbols are
+  # needed. Same rule as libcui.a before -lX11.
+  @[Link(ldflags: "#{__DIR__}/../ext/libchess/libchess.a -lstdc++")]
 
   lib LibLc
     type Position = Void

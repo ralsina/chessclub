@@ -113,7 +113,7 @@ module Chessclub
       end
       @input = @process.input.as(IO)
       @output = @process.output.as(IO::FileDescriptor)
-      make_non_blocking(@output.fd)
+      make_non_blocking(@output)
       @pending = String.new
       @lines = {} of Int32 => Line
       @white_to_move = true
@@ -221,9 +221,11 @@ module Chessclub
       String.new(buffer[0, count])
     end
 
-    private def make_non_blocking(fd : Int32) : Nil
-      flags = LibC.fcntl(fd, LibC::F_GETFL)
-      LibC.fcntl(fd, LibC::F_SETFL, flags | LibC::O_NONBLOCK)
+    private def make_non_blocking(output : IO::FileDescriptor) : Nil
+      # Crystal's own portable switch, not raw fcntl: it works on every
+      # platform the event loop does, Windows included. The class method
+      # rather than the deprecated instance one.
+      IO::FileDescriptor.set_blocking(output.fd, false)
     end
 
     # Takes one line of output; true when it is the end of the evaluation.
