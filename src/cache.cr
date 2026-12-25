@@ -9,7 +9,7 @@ module Chessclub
   # summary and the per-move comments come back instantly, the engine
   # still runs live because it answers to the depth menu.
   module AnalysisCache
-    VERSION = 2
+    VERSION = 3
 
     record Cached, summary : String, comments : Hash(Int32, String)
 
@@ -19,10 +19,11 @@ module Chessclub
     end
 
     # The cache key of a review: everything the answers were made from.
-    # A different model, game, starting position or depth is a
-    # different review.
-    def self.key(model : String, base_url : String, game : Game, depth : Int32) : String
-      material = "v#{VERSION}|#{model}|#{base_url}|#{game.start_fen}|#{game.moves.join(" ")}|#{depth}"
+    # A different model, endpoint, interface language, game, starting
+    # position or depth is a different review.
+    def self.key(model : String, base_url : String, game : Game, depth : Int32,
+                 lang : String = "en") : String
+      material = "v#{VERSION}|#{model}|#{base_url}|#{lang}|#{game.start_fen}|#{game.moves.join(" ")}|#{depth}"
       Digest::SHA256.hexdigest(material)
     end
 

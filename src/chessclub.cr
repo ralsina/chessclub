@@ -548,7 +548,6 @@ module Chessclub
     # the summary text once the coach's first reply has landed.
     @cache_key : String? = nil
     @summary_text : String? = nil
-    @coach_key_part : String = ""
     # The what-if line: a game cloned at the ply where the player went
     # off the script, their tried moves on it, and the engine's word on
     # the position they reached. Its engine is its own, closed on exit.
@@ -573,6 +572,8 @@ module Chessclub
     @engine_note : String? = nil
     # The coach-text copy dialog: its open flag, the text for the
     # copy-all button, and the Bytes buffer the textarea reads.
+    # The balloon card's height last frame, for the chat column's budget.
+    @balloon_h : Float64 = 66.0
     @copy_open : Bool = false
     @copy_text : String? = nil
     @copy_buffer : Bytes = Bytes.new(16_384)
@@ -621,7 +622,6 @@ module Chessclub
       @chat_buffer = Bytes.new(1024)
       start_analysis(depth) if depth > 0
       if coach
-        @coach_key_part = "#{coach.provider}|#{coach.base_url}|#{coach.model}"
         @coach = Coach.new(coach) { CoachContext.of(@game, @verdicts, @judgements, @game.ply, @coach_comments, @user.empty? ? nil : @user, what_if_text) }
       else
         @coach_note = "no endpoint configured"
@@ -642,6 +642,7 @@ module Chessclub
     private def start_analysis(depth : Int32) : Nil
       engine = EngineBase.build(@engine_preference)
       @engine = engine
+      @engine_name = engine.name
       key = VerdictsCache.key(engine.fingerprint, effective_depth(depth), @game)
       @verdicts_key = key
       @verdicts_saved = false
@@ -678,9 +679,12 @@ module Chessclub
       limit && depth > limit ? limit : depth
     end
 
-    # The engine's name, for the depth menu and the readiness line.
+    # The engine's name, for the depth menu and the readiness line. On
+    # a cached run there is no engine: the name outlives it.
+    @engine_name : String? = nil
+
     private def engine_name : String
-      @engine.try(&.name) || "stockfish"
+      @engine.try(&.name) || @engine_name || "stockfish"
     end
 
     def frame(screen : Cui::Frame) : Symbol
@@ -1010,9 +1014,8 @@ module Chessclub
       return unless coach.messages.empty?
 
       @coach_seeded = true
-      model, _, base = @coach_key_part.partition("|")
-      _, _, base = base.partition("|")
-      key = AnalysisCache.key(model, base, @game, @depth)
+      key = AnalysisCache.key(coach.config.model, coach.config.base_url || "",
+        @game, @depth, Lang.code)
       @cache_key = key
       if cached = AnalysisCache.load(key)
         # A review of this game, model and depth happened before: the
@@ -1613,12 +1616,27 @@ module Chessclub
 
     # The coach's column: the conversation so far, and where to ask.
     private def draw_chat(screen : Cui::Frame) : Nil
+      # A long comment used to grow the balloon until the input fell
+      # off the window. The balloon's height is measured (one frame
+      # behind, which settles instantly), the messages get what is left
+      # of the column, and a balloon past the cap scrolls inside itself.
+      balloon_h = @balloon_h
+      capped = balloon_h > 190.0
+      messages_h = (@layout.chat_h - (balloon_h - 66.0)).clamp(90.0, @layout.chat_h.to_f32)
+
       screen.fixed_box(LibCui::Dir::Column, @layout.chat_w, gap: 10) do
         screen.row(gap: 10, align: 1) do
           @robot.draw(screen)
           screen.fixed_box(LibCui::Dir::Column, @layout.chat_w - 78, gap: 0) do
             screen.card(pad_x: 12, pad_y: 9) do
-              draw_balloon(screen)
+              if capped
+                screen.scroll(id: "balloon", height: 190.0) do
+                  draw_balloon(screen)
+                end
+              else
+                draw_balloon(screen)
+              end
+              @balloon_h = screen.last_rect.h.to_f64
             end
           end
           # The coach's words: select and copy in a dialog.
@@ -1630,7 +1648,7 @@ module Chessclub
           end
         end
         screen.card(pad: 12) do
-          screen.scroll(id: "chat", height: @layout.chat_h) do
+          screen.scroll(id: "chat", height: messages_h) do
             coach = @coach
             messages = coach.try &.messages
             if messages && !messages.empty?

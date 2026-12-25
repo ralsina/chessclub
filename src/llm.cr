@@ -81,6 +81,9 @@ module Chessclub
     # asked. One worker: the coach never asks twice at once.
     @worker : Fiber::ExecutionContext::Parallel
 
+    # The endpoint this coach asks, for cache keys and the like.
+    getter config : Config
+
     def initialize(@config : Config, &context : -> String)
       @messages = [] of ChatMessage
       @turns = [] of ChatMessage
