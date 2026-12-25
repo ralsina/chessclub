@@ -55,12 +55,13 @@ module Cui
     def row(pad : Number = 0, gap : Number = 0,
             wrap : Bool = false, background_color : LibCui::Color? = nil,
             grow : Bool = false, align : Int32 = 0, height : Number? = nil,
+            radius : Float32? = nil,
             pad_x : Number? = nil, pad_y : Number? = nil,
             pad_left : Number? = nil, pad_right : Number? = nil,
             pad_top : Number? = nil, pad_bottom : Number? = nil, &)
       scope_box(LibCui::Dir::Row, pad: pad, gap: gap,
         wrap: wrap, background_color: background_color, grow: grow, align: align,
-        height: height,
+        height: height, radius: radius,
         pad_x: pad_x, pad_y: pad_y, pad_left: pad_left, pad_right: pad_right,
         pad_top: pad_top, pad_bottom: pad_bottom) do
         yield self
@@ -639,7 +640,7 @@ module Cui
 
     private def scope_box(direction : LibCui::Dir, pad : Number, gap : Number,
                           wrap : Bool, background_color : LibCui::Color?, grow : Bool, align : Int32,
-                          height : Number? = nil,
+                          height : Number? = nil, radius : Float32? = nil,
                           pad_x : Number? = nil, pad_y : Number? = nil,
                           pad_left : Number? = nil, pad_right : Number? = nil,
                           pad_top : Number? = nil, pad_bottom : Number? = nil, &)
@@ -654,6 +655,7 @@ module Cui
       opts.wrap = 1_u8 if wrap
       if background_color
         opts.bg = background_color
+        opts.radius = radius if radius
       end
       if grow
         opts.width.kind = 1 # CUI_SIZE_GROW

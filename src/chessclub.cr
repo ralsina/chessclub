@@ -429,6 +429,9 @@ module Chessclub
 
   # The coach's face: a little robot, drawn rather than fetched, so it
   # exists even with no piece set or icon font to lean on.
+  # The player's speech bubble in the chat: the accent, well diluted.
+  USER_BUBBLE = LibCui::Color.new(r: 245_u8, g: 158_u8, b: 11_u8, a: 26_u8)
+
   class RobotFace
     SIZE  = 28
     SHELL = LibCui::Color.new(r: 245_u8, g: 158_u8, b: 11_u8, a: 255_u8)
@@ -1661,7 +1664,15 @@ module Chessclub
             @chat_last_top = (previous.y + previous.h + 12 + screen.scroll_offset("chat")).to_f64
           end
           if message.role == "user"
-            screen.text(message.content, color: screen.token_color(LibCui::Token::TextSecondary))
+            # The player's words sit on the right, on a chip tinted with
+            # the accent, so the two voices are unmistakable at a glance.
+            screen.row(align: 3) do
+              screen.row(background_color: USER_BUBBLE, radius: 9.0_f32,
+                pad_x: 10, pad_y: 7, gap: 0) do
+                screen.text(message.content,
+                  color: screen.token_color(LibCui::Token::Foreground))
+              end
+            end
           elsif message.role == "error"
             screen.text(message.content, color: screen.token_color(LibCui::Token::Warning))
           else
