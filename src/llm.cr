@@ -2,6 +2,7 @@ require "json"
 require "http/client"
 
 require "./engine"
+require "./lang"
 
 module Chessclub
   # The coach: an assistant behind an OpenAI-compatible chat endpoint,
@@ -226,7 +227,7 @@ module Chessclub
         return reply
       end
 
-      turns = [{"role" => "system", "content" => "#{SYSTEM}\n\nWhat the player is looking at now:\n#{context}"}]
+      turns = [{"role" => "system", "content" => system_prompt(context)}]
       history.each do |message|
         turns << {"role" => message.role, "content" => message.content}
       end
@@ -272,8 +273,15 @@ module Chessclub
     JIMMY_STATS      = /<\|stats\|>(.*?)<\|\/stats\|>/m
     JIMMY_UA         = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36"
 
+    # The persona, the player's language, and what they are looking at.
+    private def system_prompt(context : String) : String
+      base = "#{SYSTEM}\n\nWhat the player is looking at now:\n#{context}"
+      instruction = Lang.coach_instruction
+      instruction.empty? ? base : "#{base}\n\n#{instruction}"
+    end
+
     private def ask_jimmy(history : Array(ChatMessage), question : String, context : String) : ChatMessage
-      system = "#{SYSTEM}\n\nWhat the player is looking at now:\n#{context}"
+      system = system_prompt(context)
       messages = history.map { |message| {"role" => message.role, "content" => message.content} }
       messages << {"role" => "user", "content" => question}
       body = {

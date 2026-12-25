@@ -18,7 +18,11 @@ one window. The layout follows the window, from wide to tall-and-narrow:
   pasted into the import dialog.
 - **chess.com-style grading** — every move classified from Stockfish's
   expected points (Brilliant, Great, Best, Excellent, Good, Miss, Inaccuracy,
-  Mistake, Blunder) with the marks on the scoresheet.
+  Mistake, Blunder) with the marks on the scoresheet, plus the per-player
+  accuracy percentage once the review is done.
+- **Your language** — the interface speaks English and Spanish
+  (`--lang`, the `lang` setting, or the menu in the settings window); the
+  coach answers in it too.
 - **The numbers around the board** — an evaluation bar, the engine's better
   move drawn as an arrow, captured material under the board, and for timed
   games the clock left after every move with a bar that drains with it.

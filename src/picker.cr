@@ -103,31 +103,31 @@ module Chessclub
         screen.spacer
         screen.spinner(16) if loading?
         screen.badge("@#{@user.downcase}", tone: LibCui::Tone::Info)
-        @settings_requested = true if screen.icon_button(Cui::CUI_ICON_SETTINGS, "Settings")
+        @settings_requested = true if screen.icon_button(Cui::CUI_ICON_SETTINGS, Lang.t("Settings"))
         screen.badge("v#{VERSION}", tone: LibCui::Tone::Neutral)
       end
     end
 
     private def draw_actions(screen : Cui::Frame) : Nil
       screen.row(gap: 8) do
-        screen.heading("Latest games", 3)
+        screen.heading(Lang.t("Latest games"), 3)
         screen.spacer
-        @import_open = true if screen.button("Import…")
-        fetch if @failed && screen.button("Try again")
+        @import_open = true if screen.button(Lang.t("Import…"))
+        fetch if @failed && screen.button(Lang.t("Try again"))
       end
     end
 
     private def draw_games(screen : Cui::Frame) : Nil
       if failed = @failed
-        screen.alert("Could not fetch the games", failed, tone: LibCui::Tone::Warning)
+        screen.alert(Lang.t("Could not fetch the games"), failed, tone: LibCui::Tone::Warning)
       elsif loading?
         screen.row(gap: 8) do
           screen.spinner(14)
-          screen.text("Fetching @#{@user.downcase}'s latest games on #{site}…",
+          screen.text(Lang.t("Fetching @%{user}'s latest games on %{site}…", user: @user.downcase, site: site),
             nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
         end
       elsif (games = @games) && games.empty?
-        screen.text("No games in the last two months.")
+        screen.text(Lang.t("No games in the last two months."))
       elsif games
         # The list fills whatever the window offers below its header.
         viewport = screen.viewport_size
@@ -156,14 +156,14 @@ module Chessclub
                  when :loss then LibCui::Tone::Danger
                  else            LibCui::Tone::Neutral
                  end
-          screen.fixed_box(LibCui::Dir::Row, 40, gap: 0) do
-            screen.badge(outcome.to_s, tone: tone)
+          screen.fixed_box(LibCui::Dir::Row, 56, gap: 0) do
+            screen.badge(Lang.t(outcome.to_s), tone: tone)
           end
           screen.fixed_box(LibCui::Dir::Row, 62, gap: 0) do
-            screen.badge(game.time_class)
+            screen.badge(Lang.t(game.time_class))
           end
-          screen.fixed_box(LibCui::Dir::Row, 64, gap: 0) do
-            screen.text(game.side_of(@user) == :white ? "as White" : "as Black", nowrap: true,
+          screen.fixed_box(LibCui::Dir::Row, 86, gap: 0) do
+            screen.text(game.side_of(@user) == :white ? Lang.t("as White") : Lang.t("as Black"), nowrap: true,
               color: screen.token_color(LibCui::Token::TextMuted))
           end
         end
@@ -174,14 +174,14 @@ module Chessclub
     private def draw_import(screen : Cui::Frame) : Nil
       return unless @import_open
 
-      screen.dialog("Import a game", pointerof(@import_open), "Paste the PGN of a game, headers and all") do
+      screen.dialog(Lang.t("Import a game"), pointerof(@import_open), Lang.t("Paste the PGN of a game, headers and all")) do
         screen.text_area("import-pgn", @import_buffer, "1. e4 e5 2. Nf3 …")
         if error = @import_error
           screen.text(error, color: screen.token_color(LibCui::Token::Warning))
         end
         screen.dialog_footer do
           screen.spacer
-          if screen.button("Import", variant: LibCui::ButtonVariant::Primary)
+          if screen.button(Lang.t("Import"), variant: LibCui::ButtonVariant::Primary)
             length = @import_buffer.index(0_u8) || @import_buffer.size
             text = String.new(@import_buffer[0, length])
             begin

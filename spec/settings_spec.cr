@@ -15,7 +15,7 @@ module Chessclub
           user: "ralsina_lichess", source: "lichess", depth: 14,
           pieces_name: "staunty", provider: "openai",
           base_url: "https://api.z.ai/api/coding/paas/v4",
-          model: "glm-5.3-flash", api_key: "k")
+          model: "glm-5.3-flash", api_key: "k", language: "es")
         SettingsScreen.save_config(values)
 
         data = YAML.parse(File.read(File.join(sandbox, "chessclub", "config.yml")))
@@ -23,6 +23,7 @@ module Chessclub
         data["source"].as_s.should eq("lichess")
         data["depth"].as_s.should eq("14")
         data["llm-model"].as_s.should eq("glm-5.3-flash")
+        data["lang"].as_s.should eq("es")
         data["some_future_key"]?.try(&.as_s).should eq("stays")
       ensure
         ENV["XDG_CONFIG_HOME"] = nil

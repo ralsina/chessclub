@@ -1,5 +1,6 @@
 require "./cui"
 require "./llm"
+require "./lang"
 require "./piece_set"
 
 module Chessclub
@@ -17,16 +18,18 @@ module Chessclub
     @pieces_name : String
     @source : String
     @provider : String
+    @language : String
     @depth : Int32
     @note : String? = nil
     @saved : Bool = false
     @on_save : Values -> Nil
 
     def initialize(user : String, source : String, depth : Int32, pieces_name : String,
-                   coach : Coach::Config?, &on_save : Values -> Nil)
+                   language : String, coach : Coach::Config?, &on_save : Values -> Nil)
       @on_save = on_save
       @user_buf = buffer_of(user)
       @source = source
+      @language = Lang::NAMES.has_key?(language) ? language : "en"
       @depth_buf = buffer_of(depth.to_s)
       @depth = depth
       @pieces_name = pieces_name
@@ -46,7 +49,7 @@ module Chessclub
     # The values as the fields currently hold them.
     record Values, user : String, source : String, depth : Int32,
       pieces_name : String, provider : String, base_url : String,
-      model : String, api_key : String
+      model : String, api_key : String, language : String
 
     def values : Values
       Values.new(
@@ -58,6 +61,7 @@ module Chessclub
         base_url: buffer_text(@base_buf),
         model: buffer_text(@model_buf),
         api_key: buffer_text(@key_buf),
+        language: @language,
       )
     end
 
@@ -65,29 +69,29 @@ module Chessclub
     def frame(screen : Cui::Frame) : Symbol
       screen.column(pad: 20, gap: 14) do
         screen.row(gap: 12, align: 1) do
-          screen.heading("Settings", 3)
+          screen.heading(Lang.t("Settings"), 3)
           screen.spacer
         end
 
         screen.row(gap: 12, align: 1) do
-          screen.text("Games", size: 12, nowrap: true,
+          screen.text(Lang.t("Games"), size: 12, nowrap: true,
             color: screen.token_color(LibCui::Token::TextMuted))
         end
         screen.row(gap: 12, align: 1) do
-          label(screen, "username")
+          label(screen, Lang.t("username"))
           screen.text_input("settings-user", @user_buf, "ralsina", grow: true)
         end
         screen.row(gap: 12, align: 1) do
-          label(screen, "site")
+          label(screen, Lang.t("site"))
           pick_site(screen)
         end
 
         screen.row(gap: 12, align: 1) do
-          screen.text("Coach", size: 12, nowrap: true,
+          screen.text(Lang.t("Coach"), size: 12, nowrap: true,
             color: screen.token_color(LibCui::Token::TextMuted))
         end
         screen.row(gap: 12, align: 1) do
-          label(screen, "provider")
+          label(screen, Lang.t("provider"))
           pick_provider(screen)
         end
         screen.row(gap: 12, align: 1) do
@@ -95,35 +99,39 @@ module Chessclub
           screen.text_input("settings-base", @base_buf, "https://api.z.ai/api/coding/paas/v4", grow: true)
         end
         screen.row(gap: 12, align: 1) do
-          label(screen, "model")
+          label(screen, Lang.t("model"))
           screen.text_input("settings-model", @model_buf, "glm-5.3-flash", grow: true)
         end
         screen.row(gap: 12, align: 1) do
-          label(screen, "api key")
+          label(screen, Lang.t("api key"))
           screen.text_input("settings-key", @key_buf, "the endpoint's key", grow: true)
         end
 
         screen.row(gap: 12, align: 1) do
-          screen.text("Engine & pieces", size: 12, nowrap: true,
+          screen.text(Lang.t("Engine & pieces"), size: 12, nowrap: true,
             color: screen.token_color(LibCui::Token::TextMuted))
         end
         screen.row(gap: 12, align: 1) do
-          label(screen, "depth")
+          label(screen, Lang.t("depth"))
           screen.text_input("settings-depth", @depth_buf, "12", grow: true)
         end
         screen.row(gap: 12, align: 1) do
-          label(screen, "pieces")
+          label(screen, Lang.t("pieces"))
           pick_pieces(screen)
+        end
+        screen.row(gap: 12, align: 1) do
+          label(screen, Lang.t("language"))
+          pick_language(screen)
         end
 
         screen.spacer
         screen.row(gap: 12, align: 1) do
           screen.spacer
-          if screen.button("Save", variant: LibCui::ButtonVariant::Primary)
+          if screen.button(Lang.t("Save"), variant: LibCui::ButtonVariant::Primary)
             apply_depth
             SettingsScreen.save_config(values)
             @on_save.call(values)
-            @note = "saved ✓"
+            @note = Lang.t("saved ✓")
             @saved = true
           end
           if note = @note
@@ -133,9 +141,9 @@ module Chessclub
         end
         screen.row(gap: 12, align: 1) do
           screen.spacer
-          screen.text("back to the games without saving:", size: 12,
+          screen.text(Lang.t("back to the games without saving:"), size: 12,
             color: screen.token_color(LibCui::Token::TextMuted))
-          screen.button("back")
+          screen.button(Lang.t("back"))
         end
       end
 
@@ -160,6 +168,15 @@ module Chessclub
           @provider = {{ provider }}
         end
       {% end %}
+    end
+
+    private def pick_language(screen : Cui::Frame) : Nil
+      name = Lang::NAMES.fetch(@language, @language)
+      screen.menu("#{name} ") do
+        Lang::NAMES.each do |code, spoken|
+          @language = code if screen.menu_item(spoken, checked: code == @language)
+        end
+      end
     end
 
     private def pick_pieces(screen : Cui::Frame) : Nil
@@ -199,6 +216,7 @@ module Chessclub
       merged["llm-base-url"] = values.base_url
       merged["llm-model"] = values.model
       merged["llm-api-key"] = values.api_key
+      merged["lang"] = values.language
 
       Dir.mkdir_p(File.dirname(path))
       File.write(path, merged.to_yaml)

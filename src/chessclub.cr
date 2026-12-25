@@ -6,6 +6,7 @@ require "./openings"
 require "./cache"
 require "./settings"
 require "./version"
+require "./lang"
 require "./demo"
 require "./piece_set"
 require "./engine"
@@ -18,11 +19,11 @@ module Chessclub
     Chessclub: a chess board with your games on it.
 
     Usage:
-      chessclub --demo [--pieces=<set>] [--depth=<plies>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--no-coach] [--print-config]
-      chessclub <pgn> [--pieces=<set>] [--depth=<plies>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--no-coach] [--print-config]
-      chessclub [--user=<name>] [--source=<site>] [--pieces=<set>] [--depth=<plies>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--no-coach] [--print-config]
+      chessclub --demo [--pieces=<set>] [--depth=<plies>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--lang=<code>] [--no-coach] [--print-config]
+      chessclub <pgn> [--pieces=<set>] [--depth=<plies>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--lang=<code>] [--no-coach] [--print-config]
+      chessclub [--user=<name>] [--source=<site>] [--pieces=<set>] [--depth=<plies>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--lang=<code>] [--no-coach] [--print-config]
       chessclub --list-pieces
-      chessclub [--print-config]
+      chessclub [--lang=<code>] [--print-config]
       chessclub -h | --help
       chessclub --version
 
@@ -37,6 +38,7 @@ module Chessclub
                        is truer and slower (a 45-move game takes about 6
                        seconds at 12 and 15 at 14). 0 turns the engine off
                        [default: 12].
+      --lang=<code>    The interface's language: en or es [default: en].
       --no-coach    Run without the coach, even when configured: no
                     endpoint is asked and the readiness gate skips it.
       --llm-provider=<p>  Which kind of coach to ask: openai, an
@@ -224,6 +226,8 @@ module Chessclub
       return
     end
 
+    Lang.code = options.string?("--lang")
+
     coach = coach_config_of(options)
     coach = nil if options.bool?("--no-coach")
 
@@ -384,7 +388,7 @@ module Chessclub
     end
 
     private def open_settings : Nil
-      @settings = SettingsScreen.new(@user, @source, @depth, @pieces_name, @coach) do |values|
+      @settings = SettingsScreen.new(@user, @source, @depth, @pieces_name, Lang.code, @coach) do |values|
         apply_settings(values)
       end
     end
@@ -393,6 +397,7 @@ module Chessclub
     # the next game and the games list use them, and the file gains the
     # same values merged into whatever else it holds.
     def apply_settings(values : SettingsScreen::Values) : Nil
+      Lang.code = values.language
       @user = values.user
       @source = values.source
       @depth = values.depth
@@ -759,10 +764,10 @@ module Chessclub
     private def ready_stage : String
       analyst = @analyst
       if analyst && analyst.running?
-        return "Judging the moves with Stockfish — #{analyst.verdicts.size} of #{analyst.total + 1}…"
+        return Lang.t("Judging the moves with Stockfish — %{done} of %{total}…", done: analyst.verdicts.size, total: analyst.total + 1)
       end
 
-      "The coach is reading the game…"
+      Lang.t("The coach is reading the game…")
     end
 
     # The board in its frame, with the evaluation bar beside it and the
@@ -832,7 +837,7 @@ module Chessclub
         end
         draw_navigation(screen)
         if text = @game.outcome
-          screen.text(text, color: screen.token_color(LibCui::Token::TextSecondary)) unless @layout.narrow
+          screen.text(Lang.outcome(text), color: screen.token_color(LibCui::Token::TextSecondary)) unless @layout.narrow
         end
       end
     end
@@ -1116,7 +1121,7 @@ module Chessclub
         return
       end
 
-      screen.menu(@depth.zero? ? "engine off" : "Stockfish · depth #{@depth}") do
+      screen.menu(@depth.zero? ? Lang.t("engine off") : Lang.t("Stockfish · depth %{n}", n: @depth)) do
         DEPTHS.each do |depth|
           name = depth.zero? ? "engine off" : "depth #{depth}"
           set_depth(depth) if screen.menu_item(name, checked: depth == @depth)
@@ -1149,8 +1154,8 @@ module Chessclub
                score.centipawns > 0 ? LibCui::Tone::Teal : LibCui::Tone::Rose
              end
       screen.row(gap: 8) do
-        screen.badge(@game.result.empty? ? "playing" : @game.result, solid: true)
-        screen.badge("move #{@game.ply} of #{@game.size}")
+        screen.badge(@game.result.empty? ? Lang.t("playing") : @game.result, solid: true)
+        screen.badge(Lang.t("move %{n} of %{m}", n: @game.ply, m: @game.size))
         screen.badge(score.try(&.to_s) || "…", tone: tone)
         if label = @game.time_control_label
           screen.badge(label)
@@ -1183,10 +1188,10 @@ module Chessclub
 
       screen.row(gap: 8) do
         if white = totals.white
-          screen.badge("White #{("%.1f" % white)}%")
+          screen.badge(Lang.t("White %{a}%", a: "%.1f" % white))
         end
         if black = totals.black
-          screen.badge("Black #{("%.1f" % black)}%")
+          screen.badge(Lang.t("Black %{a}%", a: "%.1f" % black))
         end
       end
     end
@@ -1221,11 +1226,11 @@ module Chessclub
       shown = branch.moves.first(branch.ply)
       more = shown.size < branch.moves.size ? " …" : ""
       screen.row(gap: 8, align: 1) do
-        screen.badge("what if", tone: LibCui::Tone::Warning)
-        screen.text("#{shown.join(" ")}#{more} — from move #{@branch_at}",
+        screen.badge(Lang.t("what if"), tone: LibCui::Tone::Warning)
+        screen.text("#{shown.join(" ")}#{more} — #{Lang.t("from move %{n}", n: @branch_at)}",
           size: 12, nowrap: true, color: screen.token_color(LibCui::Token::TextSecondary))
         screen.spacer
-        end_what_if if screen.button("back to the game")
+        end_what_if if screen.button(Lang.t("back to the game"))
       end
 
       if evaluation = @branch_eval
@@ -1259,7 +1264,7 @@ module Chessclub
           end
         end
       else
-        screen.text("the engine is thinking…", size: 12, nowrap: true,
+        screen.text(Lang.t("the engine is thinking…"), size: 12, nowrap: true,
           color: screen.token_color(LibCui::Token::TextMuted)) if @depth.positive?
       end
     end
@@ -1270,11 +1275,12 @@ module Chessclub
       if analyst && analyst.running?
         screen.row(gap: 8) do
           screen.spinner(14)
-          screen.text("judging move #{analyst.verdicts.size + 1} of #{analyst.total + 1}",
+          screen.text(Lang.t("judging move %{n} of %{m}",
+            n: analyst.verdicts.size + 1, m: analyst.total + 1),
             nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
         end
       elsif note = @engine_note
-        screen.alert("The engine is off", note, tone: LibCui::Tone::Warning)
+        screen.alert(Lang.t("The engine is off"), note, tone: LibCui::Tone::Warning)
       end
     end
 
@@ -1286,7 +1292,7 @@ module Chessclub
             screen.text("#", nowrap: true, size: 12,
               color: screen.token_color(LibCui::Token::TextMuted))
           end
-          {"White", "Black"}.each do |side|
+          {Lang.t("White"), Lang.t("Black")}.each do |side|
             screen.fixed_box(LibCui::Dir::Row, @layout.cell_w, gap: 0) do
               screen.text(side, nowrap: true, size: 12,
                 color: screen.token_color(LibCui::Token::TextMuted))
@@ -1358,23 +1364,32 @@ module Chessclub
     # the game would have numbered them, each clicked to step there.
 
     # What the game had played where the line left it: nothing at the
-    # start position, the move otherwise.
+    # start position, the move otherwise. (English: the coach is told
+    # this too.)
     private def where_it_left(game : Game) : String
       return "from the start position" if @branch_at.zero?
 
       "from move #{@branch_at} — instead of #{@game.moves[@branch_at - 1]}"
     end
 
+    # The same, as the interface says it.
+    private def where_it_left_text : String
+      return Lang.t("from the start position") if @branch_at.zero?
+
+      Lang.t("from move %{n} — instead of %{move}", n: @branch_at,
+        move: @game.moves[@branch_at - 1])
+    end
+
     private def draw_line_rows(screen : Cui::Frame, branch : Game) : Nil
       screen.row(gap: 8, height: 36, align: 1,
         background_color: screen.token_color(LibCui::Token::SurfaceMuted)) do
         screen.fixed_box(LibCui::Dir::Row, 56, gap: 0) do
-          screen.badge("what if", tone: LibCui::Tone::Warning)
+          screen.badge(Lang.t("what if"), tone: LibCui::Tone::Warning)
         end
-        screen.text(where_it_left(@game),
+        screen.text(where_it_left_text,
           size: 12, nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
         screen.spacer
-        end_what_if if screen.button("back")
+        end_what_if if screen.button(Lang.t("back"))
       end
 
       ((branch.size + 1) // 2).times do |index|
@@ -1461,7 +1476,7 @@ module Chessclub
           to_the_game(:end)
         end
         screen.spacer
-        screen.text("step with", nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
+        screen.text(Lang.t("step with"), nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
         screen.kbd("← →")
       end
     end
@@ -1479,7 +1494,7 @@ module Chessclub
 
       judgement = @judgements[@game.ply]?
       if judgement.nil?
-        return {"Let's go through this game together — step through the moves, or ask me anything.", false} if @game.ply.zero?
+        return {Lang.t("Let's go through this game together — step through the moves, or ask me anything."), false} if @game.ply.zero?
 
         return
       end
@@ -1504,7 +1519,7 @@ module Chessclub
       if @coach.try(&.thinking?)
         screen.row(gap: 8) do
           screen.spinner(12)
-          screen.text("reading the game…", nowrap: true,
+          screen.text(Lang.t("reading the game…"), nowrap: true,
             color: screen.token_color(LibCui::Token::TextMuted))
         end
       end
@@ -1584,8 +1599,8 @@ module Chessclub
           else
             screen.spacer
             screen.icon(Cui::CUI_ICON_MESSAGE_SQUARE, 26)
-            screen.text("Ask the coach about this position.")
-            screen.text("It sees the board, the engine's verdicts and its lines — ask why a move was bad, or what to play instead.",
+            screen.text(Lang.t("Ask the coach about this position."))
+            screen.text(Lang.t("It sees the board, the engine's verdicts and its lines — ask why a move was bad, or what to play instead."),
               color: screen.token_color(LibCui::Token::TextMuted))
             screen.spacer
           end
@@ -1594,8 +1609,8 @@ module Chessclub
         screen.fixed_box(LibCui::Dir::Column, @layout.chat_w - 24, gap: 10, height: @layout.chat_h - 24) do
           screen.spacer
           screen.icon(Cui::CUI_ICON_MESSAGE_SQUARE, 26)
-          screen.text("The coach is off.")
-          screen.text("#{@coach_note || "no endpoint configured"}: set --llm-base-url and --llm-model, or --llm-provider jimmy for the free chatjimmy.ai coach (see --help), in ~/.config/chessclub/config.yml or the environment.",
+          screen.text(Lang.t("The coach is off."))
+          screen.text(Lang.t("%{note}: set --llm-base-url and --llm-model, or --llm-provider jimmy for the free chatjimmy.ai coach (see --help), in ~/.config/chessclub/config.yml or the environment.", note: @coach_note || Lang.t("no endpoint configured")),
             color: screen.token_color(LibCui::Token::TextMuted))
           screen.spacer
         end
@@ -1606,7 +1621,7 @@ module Chessclub
       coach = @coach
       if coach
         screen.row(gap: 6) do
-          result = screen.text_input("chat-input", @chat_buffer, "Ask about this move…", grow: true)
+          result = screen.text_input("chat-input", @chat_buffer, Lang.t("Ask about this move…"), grow: true)
           clicked = screen.icon_button(Cui::CUI_ICON_SEND, "Send")
           if (result.submitted? || clicked) && !coach.thinking?
             length = @chat_buffer.index(0_u8) || @chat_buffer.size
@@ -1619,7 +1634,7 @@ module Chessclub
           color: screen.token_color(LibCui::Token::TextMuted)) unless @layout.narrow
       else
         screen.row(gap: 6) do
-          screen.text_input("chat-input", @chat_buffer, "Ask about this move…", disabled: true, grow: true)
+          screen.text_input("chat-input", @chat_buffer, Lang.t("Ask about this move…"), disabled: true, grow: true)
           screen.icon_button(Cui::CUI_ICON_SEND, "Send (the coach is off)", disabled: true)
         end
       end
