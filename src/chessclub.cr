@@ -495,6 +495,21 @@ module Chessclub
   class CapturedRow
     SIZE = 22
 
+    # The size the row is currently drawn at: the caller may shrink it
+    # when a massacre does not fit the board's width.
+    @draw_size : Int32 = SIZE
+
+    # The piece size for `count` captured pieces within `available`
+    # points (a side's half of the board card), leaving room for the
+    # material-lead text when `lead`: full size while it fits, then
+    # shrinking, never below 12.
+    def self.size_for(count : Int32, available : Int32, lead : Bool) : Int32
+      return SIZE if count.zero?
+
+      budget = available // 2 - (lead ? 30 : 0) - count * 2
+      {SIZE, budget // count}.min.clamp(12, SIZE)
+    end
+
     PAINT = ->(ui : Pointer(Void), rect : LibCui::Rect, user : Void*) {
       row = Box(CapturedRow).unbox(user)
       row.paint(ui, rect)
@@ -513,20 +528,26 @@ module Chessclub
       @box = Box.box(self)
     end
 
-    def draw(screen : Cui::Frame, width : Int32) : Nil
-      screen.canvas("captured-#{@side == Side::White ? "w" : "b"}", width, SIZE, PAINT, @box)
+    # Draws the row with pieces `size` points tall; the caller computes
+    # the size so the whole row stays inside the board's width.
+    def draw(screen : Cui::Frame, size : Int32) : Nil
+      @draw_size = size
+      count = @kinds.size
+      width = count.zero? ? 1 : count * (size + 2) - 2
+      screen.canvas("captured-#{@side == Side::White ? "w" : "b"}", width, size, PAINT, @box)
     end
 
     protected def paint(ui : Pointer(Void), rect : LibCui::Rect) : Nil
       whole = LibCui::Rect.new(x: 0, y: 0, w: 1, h: 1)
       plain = LibCui::Color.new(r: 255_u8, g: 255_u8, b: 255_u8, a: 255_u8)
+      size = @draw_size
       @kinds.each_with_index do |kind, index|
         piece = Piece.new(@side, kind)
-        texture = @pieces.image(piece, ui, SIZE.to_f32)
+        texture = @pieces.image(piece, ui, size.to_f32)
         next if texture.nil? || texture.zero?
 
         LibCui.draw_image(ui, texture, LibCui::Rect.new(
-          x: rect.x + index * (SIZE + 2), y: rect.y, w: SIZE, h: SIZE,
+          x: rect.x + index * (size + 2), y: rect.y, w: size, h: size,
         ), whole, LibCui::Corners.new, plain)
       end
     end
@@ -862,7 +883,7 @@ module Chessclub
           # label is needed; the leader shows the difference.
           screen.row(gap: 8) do
             if @captured_w.kinds.present?
-              @captured_w.draw(screen, @captured_w.kinds.size * CapturedRow::SIZE + 8)
+              @captured_w.draw(screen, captured_size(@captured_w.kinds, @material_lead.positive?))
               screen.text("+#{@material_lead}", nowrap: true, font: LibCui::Font::Mono,
                 color: screen.token_color(LibCui::Token::TextSecondary)) if @material_lead.positive?
             end
@@ -870,11 +891,18 @@ module Chessclub
             if @captured_b.kinds.present?
               screen.text("+#{-@material_lead}", nowrap: true, font: LibCui::Font::Mono,
                 color: screen.token_color(LibCui::Token::TextSecondary)) if @material_lead.negative?
-              @captured_b.draw(screen, @captured_b.kinds.size * CapturedRow::SIZE + 8)
+              @captured_b.draw(screen, captured_size(@captured_b.kinds, @material_lead.negative?))
             end
           end
         end
       end
+    end
+
+    # How big a side's captured pieces may be so the whole row — count
+    # pieces and the material-lead text — stays inside half the board
+    # card. A massacre draws smaller pieces instead of running off.
+    private def captured_size(kinds : Array(Kind), lead : Bool) : Int32
+      CapturedRow.size_for(kinds.size, @layout.board + 12, lead)
     end
 
     # What has been captured by now, from the moves played so far.
