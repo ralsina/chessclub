@@ -480,6 +480,24 @@ module Cui
       LibCui.font_load_file(@ui, path)
     end
 
+    # Loads a font from bytes — an embedded TrueType file. With copy
+    # false the bytes must outlive the app, as constants do.
+    def load_font_memory(bytes : Bytes) : Int32
+      LibCui.font_load_memory(@ui, bytes.to_unsafe.as(Void*), bytes.size, 0_u8)
+    end
+
+    # Puts `font` in one of the built-in roles: everything the
+    # interface draws through that role speaks it from then on.
+    def set_font_role(role : LibCui::Font, font : Int32) : Nil
+      LibCui.font_set_role(@ui, role.value, font)
+    end
+
+    # The glyphs `font` itself lacks (the latin subsets have no chess
+    # marks) are taken from `fallback`.
+    def add_font_fallback(font : Int32, fallback : LibCui::Font) : Nil
+      LibCui.font_add_fallback(@ui, font, fallback.value)
+    end
+
     private def fixed_size(points : Number) : LibCui::Size
       size = LibCui::Size.new
       size.kind = 2 # CUI_SIZE_FIXED

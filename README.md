@@ -45,6 +45,15 @@ Settings — your username, which site the games come from, and the
 coach's endpoint — live in a gear in the header of the games list,
 saved to the config file. `--no-coach` runs without the coach.
 
+## Typefaces
+
+The interface typesets itself with three embedded faces — **Inter** for
+text, **Space Grotesk** for headings, **IBM Plex Mono** for the data
+(scoresheet numbers, clocks, evaluations, dates). All three are under
+the SIL Open Font License and ride inside the binary, so no font
+installation is ever needed; the built-in fallbacks supply the chess
+marks and arrows the latin subsets lack.
+
 ## The coach
 
 Any OpenAI-compatible chat endpoint works — coach, summary and per-move

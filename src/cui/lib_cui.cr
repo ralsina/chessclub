@@ -534,6 +534,9 @@ lib LibCui
   fun button_ex = cui_button_ex(ui : Void*, label : LibC::Char*, opts : ButtonOpts*) : UInt8
   fun icon_button_ex = cui_icon_button_ex(ui : Void*, icon : LibC::Char*, opts : ButtonOpts*) : UInt8
   fun copy_button = cui_copy_button(ui : Void*, id : LibC::Char*, text : LibC::Char*) : UInt8
+  fun font_load_memory = cui_font_load_memory(ui : Void*, data : Void*, size : LibC::SizeT, copy : UInt8) : LibC::Int
+  fun font_set_role = cui_font_set_role(ui : Void*, role : LibC::Int, font : LibC::Int) : Nil
+  fun font_add_fallback = cui_font_add_fallback(ui : Void*, font : LibC::Int, fallback : LibC::Int) : Nil
 
   struct CodeEditorOpts
     sentinel : LibC::Int

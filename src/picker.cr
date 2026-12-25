@@ -145,7 +145,8 @@ module Chessclub
     private def draw_game(screen : Cui::Frame, game : Summary) : Nil
       clicked = screen.card(clickable: true, pad_x: 10, pad_y: 6) do
         screen.row(gap: 10) do
-          screen.text(game.played_at, nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
+          screen.text(game.played_at, nowrap: true, font: LibCui::Font::Mono,
+            color: screen.token_color(LibCui::Token::TextMuted))
           screen.text(game.opponent_of(@user), grow: true)
 
           # Fixed slots, so every row's badges and side sit in the same
@@ -160,7 +161,9 @@ module Chessclub
             screen.badge(Lang.t(outcome.to_s), tone: tone)
           end
           screen.fixed_box(LibCui::Dir::Row, 62, gap: 0) do
-            screen.badge(Lang.t(game.time_class))
+            screen.text(Lang.t(game.time_class), nowrap: true, size: 12,
+              font: LibCui::Font::Mono,
+              color: screen.token_color(LibCui::Token::TextSecondary))
           end
           screen.fixed_box(LibCui::Dir::Row, 86, gap: 0) do
             screen.text(game.side_of(@user) == :white ? Lang.t("as White") : Lang.t("as Black"), nowrap: true,

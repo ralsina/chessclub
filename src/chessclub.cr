@@ -11,6 +11,7 @@ require "./demo"
 require "./piece_set"
 require "./engine"
 require "./faile"
+require "./fonts"
 require "./llm"
 require "./picker"
 
@@ -378,6 +379,7 @@ module Chessclub
     end
 
     def frame(screen : Cui::Frame) : Nil
+      Fonts.install_once(screen)
       if review = @review
         if review.frame(screen) == :back
           review.close
@@ -655,6 +657,7 @@ module Chessclub
     end
 
     def frame(screen : Cui::Frame) : Symbol
+      Fonts.install_once(screen)
       viewport = screen.viewport_size
       @layout = Layout.of(viewport.x.to_i, viewport.y.to_i)
       poll_analysis(screen)
@@ -829,12 +832,12 @@ module Chessclub
           screen.row(gap: 8) do
             if @captured_w.kinds.present?
               @captured_w.draw(screen, @captured_w.kinds.size * CapturedRow::SIZE + 8)
-              screen.text("+#{@material_lead}", nowrap: true,
+              screen.text("+#{@material_lead}", nowrap: true, font: LibCui::Font::Mono,
                 color: screen.token_color(LibCui::Token::TextSecondary)) if @material_lead.positive?
             end
             screen.spacer
             if @captured_b.kinds.present?
-              screen.text("+#{-@material_lead}", nowrap: true,
+              screen.text("+#{-@material_lead}", nowrap: true, font: LibCui::Font::Mono,
                 color: screen.token_color(LibCui::Token::TextSecondary)) if @material_lead.negative?
               @captured_b.draw(screen, @captured_b.kinds.size * CapturedRow::SIZE + 8)
             end
@@ -1302,7 +1305,7 @@ module Chessclub
             plays = CoachContext.continuation_of(branch.position, line)
             row = "#{San.of(branch.position, move)} (#{line.score})"
             row += ": #{plays}" unless plays.empty?
-            screen.text(row, size: 12, nowrap: true,
+            screen.text(row, size: 12, nowrap: true, font: LibCui::Font::Mono,
               color: screen.token_color(LibCui::Token::TextMuted))
           end
         end
@@ -1357,7 +1360,7 @@ module Chessclub
           screen.row(gap: 8, height: row_height,
             background_color: index.even? ? screen.token_color(LibCui::Token::SurfaceMuted) : nil) do
             screen.fixed_box(LibCui::Dir::Row, 26, gap: 0) do
-              screen.text("#{index + 1}.", nowrap: true)
+              screen.text("#{index + 1}.", nowrap: true, font: LibCui::Font::Mono)
             end
             [index * 2 + 1, index * 2 + 2].each do |ply|
               next if ply > @game.size
@@ -1381,6 +1384,7 @@ module Chessclub
                   end
                   if clock = @game.clock_at(ply)
                     screen.text(clock_text(clock), nowrap: true, size: 11,
+                      font: LibCui::Font::Mono,
                       color: screen.token_color(LibCui::Token::TextMuted))
                     fraction = (clock / initial_time).clamp(0.0, 1.0)
                     bar_w = (@layout.san_w.to_f32 * fraction).clamp(4.0, @layout.san_w.to_f32)
@@ -1439,7 +1443,8 @@ module Chessclub
         screen.row(gap: 8, height: MOVE_ROW_HEIGHT,
           background_color: index.even? ? screen.token_color(LibCui::Token::SurfaceMuted) : nil) do
           screen.fixed_box(LibCui::Dir::Row, 26, gap: 0) do
-            screen.text("#{(@branch_at + index * 2 + 2) // 2}.", nowrap: true)
+            screen.text("#{(@branch_at + index * 2 + 2) // 2}.", nowrap: true,
+              font: LibCui::Font::Mono)
           end
           [@branch_at + index * 2 + 1, @branch_at + index * 2 + 2].each do |ply|
             next if ply > @branch_at + branch.size
@@ -1476,7 +1481,8 @@ module Chessclub
       width = (@layout.cell_w - @layout.san_w - mark_w - 12).clamp(24, 64)
       screen.fixed_box(LibCui::Dir::Row, width, gap: 0) do
         if evaluation
-          screen.text(evaluation, nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
+          screen.text(evaluation, nowrap: true, font: LibCui::Font::Mono,
+            color: screen.token_color(LibCui::Token::TextMuted))
         end
       end
 
