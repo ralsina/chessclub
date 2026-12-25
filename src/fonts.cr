@@ -2,8 +2,8 @@ require "./cui"
 
 module Chessclub
   # The app's typefaces, embedded and put in CUI's font roles the first
-  # time a frame is drawn: Inter speaks everywhere, Space Grotesk takes
-  # the headings, IBM Plex Mono keeps the data columns honest. All three
+  # time a frame is drawn: Inter speaks everywhere, Fraunces takes the
+  # headings, IBM Plex Mono keeps the data columns honest. All three
   # are OFL and ride in the binary, so every install looks the same.
   #
   # The files are latin subsets and miss the chess marks and arrows, so
@@ -12,11 +12,21 @@ module Chessclub
   module Fonts
     INTER_REGULAR  = {{ read_file("#{__DIR__}/../assets/fonts/Inter-Regular.ttf") }}
     INTER_MEDIUM   = {{ read_file("#{__DIR__}/../assets/fonts/Inter-Medium.ttf") }}
-    DISPLAY_MEDIUM = {{ read_file("#{__DIR__}/../assets/fonts/SpaceGrotesk-Medium.ttf") }}
+    DISPLAY_MEDIUM = {{ read_file("#{__DIR__}/../assets/fonts/Fraunces-SemiBold.ttf") }}
     MONO_REGULAR   = {{ read_file("#{__DIR__}/../assets/fonts/IBMPlexMono-Regular.ttf") }}
     MONO_MEDIUM    = {{ read_file("#{__DIR__}/../assets/fonts/IBMPlexMono-Medium.ttf") }}
 
+    # The app's name in the display face, a touch larger than a level-3
+    # heading: a serif reads smaller than Inter at the same size.
+    TITLE_SIZE = 19
+
     @@installed : Bool = false
+
+    # CUI's headings only reach for the display role at 26pt and up, and
+    # ours are 17, so the title asks for the role itself.
+    def self.title(screen : Cui::Frame, text : String) : Nil
+      screen.text(text, size: TITLE_SIZE, font: LibCui::Font::Display)
+    end
 
     # Whether the roles have been swapped yet, for the spec suite.
     def self.installed? : Bool

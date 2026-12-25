@@ -48,7 +48,7 @@ saved to the config file. `--no-coach` runs without the coach.
 ## Typefaces
 
 The interface typesets itself with three embedded faces — **Inter** for
-text, **Space Grotesk** for headings, **IBM Plex Mono** for the data
+text, **Fraunces** for the app's name, **IBM Plex Mono** for the data
 (scoresheet numbers, clocks, evaluations, dates). All three are under
 the SIL Open Font License and ride inside the binary, so no font
 installation is ever needed; the built-in fallbacks supply the chess

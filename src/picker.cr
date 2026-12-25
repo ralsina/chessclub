@@ -64,6 +64,7 @@ module Chessclub
     # Draws the screen; returns the PGN of the game the player picked this
     # frame, if any.
     def frame(screen : Cui::Frame) : String?
+      Fonts.install_once(screen)
       take_in
       screen.request_frames if loading?
 
@@ -99,7 +100,7 @@ module Chessclub
     private def draw_header(screen : Cui::Frame) : Nil
       screen.row(pad_left: 24, pad_right: 24, pad_top: 12, pad_bottom: 12, gap: 12) do
         @mark.draw(screen)
-        screen.heading("Chessclub", 3)
+        Fonts.title(screen, "Chessclub")
         screen.spacer
         screen.spinner(16) if loading?
         screen.badge("@#{@user.downcase}", tone: LibCui::Tone::Info)

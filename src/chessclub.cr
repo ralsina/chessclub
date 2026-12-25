@@ -1219,7 +1219,7 @@ module Chessclub
       screen.row(pad_left: 24, pad_right: 24, pad_top: 12, pad_bottom: 12, gap: 12) do
         back = screen.icon_button(Cui::CUI_ICON_CHEVRON_LEFT, "Back to the games") if @backable
         @mark.draw(screen)
-        screen.heading("Chessclub", 3)
+        Fonts.title(screen, "Chessclub")
         screen.spacer
         screen.spinner(16) if @analyst.try(&.running?)
         draw_engine_badge(screen)
