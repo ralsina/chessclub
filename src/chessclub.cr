@@ -1862,5 +1862,3 @@ module Chessclub
     end
   end
 end
-
-Chessclub.run(ARGV)

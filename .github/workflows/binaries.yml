@@ -36,7 +36,7 @@ jobs:
       - name: Build
         run: |
           mkdir -p bin
-          crystal build --static src/chessclub.cr -o bin/chessclub-linux-amd64
+          crystal build --static src/chessclub_main.cr -o bin/chessclub-linux-amd64
       - uses: actions/upload-artifact@v4
         with:
           name: chessclub-linux-amd64
@@ -69,7 +69,7 @@ jobs:
       - name: Build
         run: |
           mkdir -p bin
-          crystal build src/chessclub.cr -o bin/chessclub-macos-${{ matrix.arch }}
+          crystal build src/chessclub_main.cr -o bin/chessclub-macos-${{ matrix.arch }}
       - uses: actions/upload-artifact@v4
         with:
           name: chessclub-macos-${{ matrix.arch }}
@@ -121,7 +121,7 @@ jobs:
           CC: gcc
         run: |
           mkdir -p bin
-          crystal build src/chessclub.cr -o bin/chessclub-windows-amd64.exe
+          crystal build src/chessclub_main.cr -o bin/chessclub-windows-amd64.exe
       - name: Bundle the DLLs the binary drags along
         run: |
           mkdir -p bundle

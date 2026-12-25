@@ -32,7 +32,7 @@ docker run --rm --platform linux/arm64 -v "$tmp:/work" -w /work \
     cd /work
     shards install
     mkdir -p bin
-    crystal build --static src/chessclub.cr -o bin/chessclub-linux-arm64
+    crystal build --static src/chessclub_main.cr -o bin/chessclub-linux-arm64
   '
 mkdir -p bin
 cp "$tmp/bin/chessclub-linux-arm64" bin/chessclub-linux-arm64
