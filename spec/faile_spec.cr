@@ -5,6 +5,21 @@ module Chessclub
   MATE_FEN = "r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4"
 
   describe FaileEngine do
+    it "is chosen on request, whatever stockfish situation is" do
+      FaileEngine.new.name.should eq("faile")
+      EngineBase.build("faile").name.should eq("faile")
+
+      # An explicit stockfish that is not there is an error, and auto
+      # falls back quietly.
+      ENV["CHESSCLUB_STOCKFISH"] = "/nowhere/stockfish"
+      begin
+        expect_raises(Engine::Error) { EngineBase.build("stockfish") }
+        EngineBase.build("auto").name.should eq("faile")
+      ensure
+        ENV.delete("CHESSCLUB_STOCKFISH")
+      end
+    end
+
     it "scores the start position level, whichever side moves" do
       engine = FaileEngine.new
       engine.setup(Position::START)

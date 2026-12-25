@@ -20,11 +20,11 @@ module Chessclub
     Chessclub: a chess board with your games on it.
 
     Usage:
-      chessclub --demo [--pieces=<set>] [--depth=<plies>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--lang=<code>] [--no-coach] [--print-config]
-      chessclub <pgn> [--pieces=<set>] [--depth=<plies>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--lang=<code>] [--no-coach] [--print-config]
-      chessclub [--user=<name>] [--source=<site>] [--pieces=<set>] [--depth=<plies>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--lang=<code>] [--no-coach] [--print-config]
+      chessclub --demo [--pieces=<set>] [--depth=<plies>] [--engine=<which>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--lang=<code>] [--no-coach] [--print-config]
+      chessclub <pgn> [--pieces=<set>] [--depth=<plies>] [--engine=<which>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--lang=<code>] [--no-coach] [--print-config]
+      chessclub [--user=<name>] [--source=<site>] [--pieces=<set>] [--depth=<plies>] [--engine=<which>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--lang=<code>] [--no-coach] [--print-config]
       chessclub --list-pieces
-      chessclub [--lang=<code>] [--print-config]
+      chessclub [--lang=<code>] [--engine=<which>] [--print-config]
       chessclub -h | --help
       chessclub --version
 
@@ -41,6 +41,10 @@ module Chessclub
                        [default: 12].
       --lang=<code>    The interface's language: en, es, pt, fr or de
                        [default: en].
+      --engine=<which>  Which engine to analyze with: auto, stockfish or
+                        faile. auto prefers stockfish when it can be
+                        found and falls back to the built-in faile
+                        [default: auto].
       --no-coach    Run without the coach, even when configured: no
                     endpoint is asked and the readiness gate skips it.
       --llm-provider=<p>  Which kind of coach to ask: openai, an
@@ -216,10 +220,16 @@ module Chessclub
     options.string?("--source") || "chesscom"
   end
 
+  # Which engine the flags ask for: auto, stockfish or faile.
+  private def self.engine_of(options : Docopt::ConfigOptions) : String
+    options.string?("--engine") || "auto"
+  end
+
   # The review of one game, opened with whatever the player is known as.
   private def self.review_window(game : Game, pieces : PieceSet, depth : Int32,
-                                 coach : Coach::Config?, user : String?) : Window
-    Window.new(game, pieces, depth, coach, user: user || "")
+                                 coach : Coach::Config?, user : String?,
+                                 engine : String = "auto") : Window
+    Window.new(game, pieces, depth, coach, user: user || "", engine: engine)
   end
 
   private def self.run_with(options : Docopt::ConfigOptions) : Nil
@@ -243,10 +253,12 @@ module Chessclub
     begin
       if options.bool?("--demo") || options.string?("<pgn>")
         game_text = options.bool?("--demo") ? DEMO_PGN : File.read(options.string("<pgn>"))
-        window = review_window(Game.load(game_text), pieces, depth, coach, user)
+        window = review_window(Game.load(game_text), pieces, depth, coach, user,
+          engine_of(options))
         app.run { |screen| window.frame(screen) }
       elsif user
-        shell = Shell.new(user, pieces, depth, coach, source_of(options))
+        shell = Shell.new(user, pieces, depth, coach, source_of(options),
+          engine_preference: engine_of(options))
         app.run { |screen| shell.frame(screen) }
         shell.close
       else
@@ -360,7 +372,8 @@ module Chessclub
     @pieces_name : String
 
     def initialize(@user : String, @pieces : PieceSet, @depth : Int32, @coach : Coach::Config?,
-                   @source : String = "chesscom", @pieces_name : String = PieceSet::BUNDLED)
+                   @source : String = "chesscom", @pieces_name : String = PieceSet::BUNDLED,
+                   @engine_preference : String = "auto")
       @picker = Picker.new(@user, @source)
     end
 
@@ -377,7 +390,8 @@ module Chessclub
         end
       elsif picker = @picker
         if text = picker.frame(screen)
-          @review = Window.new(Game.load(text), @pieces, @depth, @coach, backable: true, user: @user)
+          @review = Window.new(Game.load(text), @pieces, @depth, @coach, backable: true, user: @user,
+            engine: @engine_preference)
         elsif picker.settings_requested?
           open_settings
         end
@@ -536,6 +550,8 @@ module Chessclub
     @branch : Game? = nil
     @branch_at : Int32 = 0
     @branch_engine : EngineBase? = nil
+    # Which engine the player asked for: auto, stockfish or faile.
+    @engine_preference : String = "auto"
     @branch_eval : Evaluation? = nil
     # Where the what-if board was last drawn, for its glide.
     @shown_branch_ply : Int32 = -1
@@ -575,7 +591,8 @@ module Chessclub
     @chat_buffer : Bytes
 
     def initialize(@game : Game, @pieces : PieceSet, @depth : Int32, coach : Coach::Config?,
-                   backable : Bool = false, @user : String = "")
+                   backable : Bool = false, @user : String = "", engine : String = "auto")
+      @engine_preference = engine
       @openings = Openings::Lookup.new
       @openings.start(@game)
       @layout = Layout.of(WINDOW_WIDTH, WINDOW_HEIGHT)
@@ -605,11 +622,13 @@ module Chessclub
     end
 
     private def start_analysis(depth : Int32) : Nil
-      engine = EngineBase.build
+      engine = EngineBase.build(@engine_preference)
       @engine = engine
       analyst = Analyst.new(@game, engine, effective_depth(depth))
       @analyst = analyst
       analyst.start
+    rescue ex : Engine::Error
+      @engine_note = ex.message
     end
 
     # The depth the engine will actually search: a deeper setting than
@@ -1007,7 +1026,7 @@ module Chessclub
       engine = @branch_engine
       unless engine
         begin
-          engine = EngineBase.build
+          engine = EngineBase.build(@engine_preference)
         rescue ex : Engine::Error
           @engine_note = ex.message
           return

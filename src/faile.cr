@@ -25,12 +25,23 @@ require "./rules"
 
 module Chessclub
   # The engine to use: stockfish when it can be found, the built-in faile
-  # otherwise — so the app analyzes out of the box, with nothing installed.
+  # otherwise — so the app analyzes out of the box, with nothing
+  # installed. An explicit choice is honored: faile always works; a
+  # stockfish that cannot be found raises, so the review can say so.
   class EngineBase
-    def self.build : EngineBase
-      Engine.new
-    rescue Engine::Error
-      FaileEngine.new
+    def self.build(preferred : String = "auto") : EngineBase
+      case preferred.downcase
+      when "faile"
+        FaileEngine.new
+      when "stockfish"
+        Engine.new
+      else
+        begin
+          Engine.new
+        rescue Engine::Error
+          FaileEngine.new
+        end
+      end
     end
   end
 

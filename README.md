@@ -81,8 +81,9 @@ shards build
 
 Useful flags: `--user <name>` (whose games to open), `--source <site>`
 (chesscom or lichess), `--depth <plies>` (how deep the engine looks; `0`
-turns it off), `--pieces <set>`, `--width <points>` and `--height
-<points>`. The arrow keys step through the game. Piece sets beyond the
+turns it off), `--engine <which>` (stockfish or the built-in faile, to
+test the fallback without uninstalling anything), `--pieces <set>`,
+`--width <points>` and `--height <points>`. The arrow keys step through the game. Piece sets beyond the
 bundled Staunty go in `~/.config/chessclub/pieces/<name>/`.
 
 ## Development
