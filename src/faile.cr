@@ -61,7 +61,7 @@ module Chessclub
     NAME = "faile"
     # The honest ceiling: a whole-game review must stay minutes, not
     # hours, in the unoptimized build the app ships as.
-    MAX_DEPTH =         6
+    MAX_DEPTH =         8
     INF       = 1_000_000
     # The recursion stops growing here, so mate scores, killers and the
     # pv rows stay bounded.
@@ -70,6 +70,11 @@ module Chessclub
     # faile's qsearch is entered with this, so it runs until quiet.
     QS_DEPTH  = 30
     MIN_DEPTH =  3
+    # The search is time-bound: every position gets this long, however
+    # deep that turns out to be, so a whole-game review stays minutes
+    # in the unoptimized build the app ships as. The depth above is
+    # only a ceiling for the positions time does not stop first.
+    TIME_PER_POSITION = 1.0.seconds
     # The transposition table is capped: past this many entries it is
     # cleared, which no reachable depth approaches.
     TT_MAX = 1_500_000
@@ -306,6 +311,8 @@ module Chessclub
     @ply : Int32 = 0
     @i_depth : Int32 = 0
     @stop : Bool = false
+    # When the current think() must stop, however deep it has got.
+    @deadline : Time::Instant = Time.instant
     @stop_seen : Bool = false
     @searching_pv : Bool = false
     @root_heavy_count : Int32 = 0
@@ -957,7 +964,7 @@ module Chessclub
       # Out of room, or out of time: a quiet stand-pat, or the abort
       # signal zero that faile uses.
       return eval_position if @ply >= MAX_PLY
-      if @i_depth > MIN_DEPTH && (@nodes & 4095).zero? && @stop
+      if (@nodes & 4095).zero? && (@stop || Time.instant >= @deadline)
         @stop_seen = true
         return 0
       end
@@ -1281,7 +1288,13 @@ module Chessclub
       @pv_length = Array.new(MAX_PLY + 2, 0)
 
       results = [] of RootLine
+      started = Time.instant
+      @deadline = started + TIME_PER_POSITION
       1.upto(depth) do |iteration|
+        # faile's rule: an iteration that cannot finish in the time left
+        # is not started — its results would be thrown away wholesale.
+        break if iteration > 1 && (Time.instant - started) > TIME_PER_POSITION * 2 / 3
+
         @i_depth = iteration
         @stop_seen = false
         @killer_scores.fill(-INF)
