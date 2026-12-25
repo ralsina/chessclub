@@ -648,7 +648,7 @@ module Chessclub
           start_branch_eval
           # The scoresheet follows the line: past the game's rows and
           # the marker, the line's rows are 36pt each.
-          above = ((@branch_at + 1) // 2) * (@game.clocks.present? ? TIMED_MOVE_ROW_HEIGHT : MOVE_ROW_HEIGHT) + 26
+          above = ((@branch_at + 1) // 2) * (@game.clocks.present? ? TIMED_MOVE_ROW_HEIGHT : MOVE_ROW_HEIGHT) + 36
           offset = {above + ((branch.ply - 1) // 2) * MOVE_ROW_HEIGHT - MOVE_IN_VIEW, 0.0}.max
           screen.scroll_to("moves", offset)
         end
@@ -1327,16 +1327,18 @@ module Chessclub
     # What the game had played where the line left it: nothing at the
     # start position, the move otherwise.
     private def where_it_left(game : Game) : String
-      return "nothing — the game had not started" if @branch_at.zero?
+      return "from the start position" if @branch_at.zero?
 
-      "the game played #{@game.moves[@branch_at - 1]}"
+      "from move #{@branch_at} — instead of #{@game.moves[@branch_at - 1]}"
     end
 
     private def draw_line_rows(screen : Cui::Frame, branch : Game) : Nil
-      screen.row(gap: 8, height: 26, align: 1,
+      screen.row(gap: 8, height: 36, align: 1,
         background_color: screen.token_color(LibCui::Token::SurfaceMuted)) do
-        screen.badge("what if", tone: LibCui::Tone::Warning)
-        screen.text("from move #{@branch_at} — #{where_it_left(@game)}",
+        screen.fixed_box(LibCui::Dir::Row, 56, gap: 0) do
+          screen.badge("what if", tone: LibCui::Tone::Warning)
+        end
+        screen.text(where_it_left(@game),
           size: 12, nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
         screen.spacer
         end_what_if if screen.button("back")
