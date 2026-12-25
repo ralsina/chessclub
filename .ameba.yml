@@ -1,0 +1,7 @@
+# The built-in engine in src/faile.cr is a faithful port of faile 1.4.4
+# (eval.c, search.c); its functions are dense by lineage — splitting
+# them would drift the port away from the C it must match. Everything
+# else in the repo holds the normal bar.
+Metrics/CyclomaticComplexity:
+  Excluded:
+    - src/faile.cr

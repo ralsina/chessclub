@@ -68,15 +68,47 @@ module Chessclub
   # engine's lines of play from it, the best first.
   record Evaluation, score : Score, lines : Array(Line)
 
+  # What every engine answers to, whichever one is under the hood: the
+  # window and the analyst drive the built-in faile and a UCI stockfish
+  # exactly the same way.
+  abstract class EngineBase
+    # Rates `fen`, searching `depth` plies deep. A second ask while one
+    # is running replaces it, the way a UCI engine obeys `stop`.
+    abstract def evaluate(fen : String, depth : Int32) : Nil
+
+    # The finished evaluation, once; nil while the engine is thinking.
+    abstract def poll : Evaluation?
+
+    # Stops a running search and frees whatever the engine holds.
+    abstract def close : Nil
+
+    # The engine's name, as the interface shows it.
+    abstract def name : String
+
+    # The deepest search the engine can be trusted with; a deeper
+    # setting is clamped to this.
+    abstract def max_depth : Int32
+  end
+
   # Stockfish (or any UCI engine), asked to evaluate positions one at a
   # time. The engine works in a process of its own; #poll takes in whatever
   # it has printed so far and never waits, so a window can call it on each
   # frame without freezing on a long search.
-  class Engine
+  class Engine < EngineBase
     class Error < Exception
     end
 
     getter path : String
+
+    # The engine's name, as the interface shows it: the command's own.
+    def name : String
+      File.basename(path.split(' ').first)
+    end
+
+    # A UCI engine takes any depth the interface offers.
+    def max_depth : Int32
+      20
+    end
 
     @process : Process
     @input : IO
@@ -298,7 +330,7 @@ module Chessclub
     getter total : Int32
     getter verdicts = {} of Int32 => Verdict
 
-    def initialize(@game : Game, @engine : Engine, @depth : Int32)
+    def initialize(@game : Game, @engine : EngineBase, @depth : Int32)
       @total = game.size
       @position = Position.new(game.start_fen)
       @ply = 0

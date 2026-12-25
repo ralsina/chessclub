@@ -8,3 +8,4 @@ ext/libchess/shim.o
 *.a
 *.backend
 *.stamp
+/tmp/

@@ -10,6 +10,7 @@ require "./lang"
 require "./demo"
 require "./piece_set"
 require "./engine"
+require "./faile"
 require "./llm"
 require "./picker"
 
@@ -534,11 +535,11 @@ module Chessclub
     # the position they reached. Its engine is its own, closed on exit.
     @branch : Game? = nil
     @branch_at : Int32 = 0
-    @branch_engine : Engine? = nil
+    @branch_engine : EngineBase? = nil
     @branch_eval : Evaluation? = nil
     # Where the what-if board was last drawn, for its glide.
     @shown_branch_ply : Int32 = -1
-    @engine : Engine? = nil
+    @engine : EngineBase? = nil
     @analyst : Analyst? = nil
     @judgements : Hash(Int32, Judgement) = {} of Int32 => Judgement
     @judged : Int32 = 0
@@ -604,13 +605,23 @@ module Chessclub
     end
 
     private def start_analysis(depth : Int32) : Nil
-      engine = Engine.new
+      engine = EngineBase.build
       @engine = engine
-      analyst = Analyst.new(@game, engine, depth)
+      analyst = Analyst.new(@game, engine, effective_depth(depth))
       @analyst = analyst
       analyst.start
-    rescue ex : Engine::Error
-      @engine_note = ex.message
+    end
+
+    # The depth the engine will actually search: a deeper setting than
+    # the engine can be trusted with is clamped to its limit.
+    private def effective_depth(depth : Int32) : Int32
+      limit = @engine.try(&.max_depth)
+      limit && depth > limit ? limit : depth
+    end
+
+    # The engine's name, for the depth menu and the readiness line.
+    private def engine_name : String
+      @engine.try(&.name) || "stockfish"
     end
 
     def frame(screen : Cui::Frame) : Symbol
@@ -765,7 +776,7 @@ module Chessclub
     private def ready_stage : String
       analyst = @analyst
       if analyst && analyst.running?
-        return Lang.t("Judging the moves with Stockfish — %{done} of %{total}…", done: analyst.verdicts.size, total: analyst.total + 1)
+        return Lang.t("Judging the moves with %{engine} — %{done} of %{total}…", engine: engine_name, done: analyst.verdicts.size, total: analyst.total + 1)
       end
 
       Lang.t("The coach is reading the game…")
@@ -996,14 +1007,14 @@ module Chessclub
       engine = @branch_engine
       unless engine
         begin
-          engine = Engine.new
+          engine = EngineBase.build
         rescue ex : Engine::Error
           @engine_note = ex.message
           return
         end
         @branch_engine = engine
       end
-      engine.evaluate(branch.position.fen, @depth)
+      engine.evaluate(branch.position.fen, effective_depth(@depth))
     end
 
     # Takes in the what-if evaluation when it has arrived. Frames keep
@@ -1122,7 +1133,7 @@ module Chessclub
         return
       end
 
-      screen.menu(@depth.zero? ? Lang.t("engine off") : Lang.t("Stockfish · depth %{n}", n: @depth)) do
+      screen.menu(@depth.zero? ? Lang.t("engine off") : Lang.t("%{engine} · depth %{n}", engine: engine_name, n: effective_depth(@depth))) do
         DEPTHS.each do |depth|
           name = depth.zero? ? "engine off" : "depth #{depth}"
           set_depth(depth) if screen.menu_item(name, checked: depth == @depth)
@@ -1238,13 +1249,13 @@ module Chessclub
         score = evaluation.score
         against = @judgements[@branch_at]?.try(&.after)
         note = String.build do |io|
-          io << "The engine says #{score}"
+          io << Lang.t("The engine says %{score}", score: score.to_s)
           if against
-            io << " — the game's move was #{against}"
+            io << Lang.t(" — the game's move was %{move}", move: against.to_s)
           end
           if line = evaluation.lines.first?
             if best = branch.position.from_uci(line.move)
-              io << ", its best now is #{San.of(branch.position, best)}"
+              io << Lang.t(", its best now is %{move}", move: San.of(branch.position, best))
             end
           end
           io << "."

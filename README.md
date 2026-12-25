@@ -16,6 +16,11 @@ one window. The layout follows the window, from wide to tall-and-narrow:
   lichess to pick from (`--source`, chess.com by default; both public APIs,
   read-only, your username in the config), and takes any PGN by path or
   pasted into the import dialog.
+- **A built-in engine, no install** — analysis runs on Stockfish when it
+  is there (`CHESSCLUB_STOCKFISH` or on the path), and otherwise on a
+  small engine built into the app (a port of Adrien Regimbald's MIT
+  faile), so a review works with nothing installed at all — a touch
+  weaker and slower, same verdicts, same accuracy.
 - **chess.com-style grading** — every move classified from Stockfish's
   expected points (Brilliant, Great, Best, Excellent, Good, Miss, Inaccuracy,
   Mistake, Blunder) with the marks on the scoresheet, plus the per-player
@@ -75,10 +80,10 @@ shards build
 ```
 
 Useful flags: `--user <name>` (whose games to open), `--source <site>`
-(chesscom or lichess), `--depth <plies>` (how deep Stockfish looks; `0` turns
-it off), `--pieces <set>`, `--width <points>` and `--height <points>`. The
-arrow keys step through the game. Piece sets beyond the bundled Staunty go
-in `~/.config/chessclub/pieces/<name>/`.
+(chesscom or lichess), `--depth <plies>` (how deep the engine looks; `0`
+turns it off), `--pieces <set>`, `--width <points>` and `--height
+<points>`. The arrow keys step through the game. Piece sets beyond the
+bundled Staunty go in `~/.config/chessclub/pieces/<name>/`.
 
 ## Development
 
