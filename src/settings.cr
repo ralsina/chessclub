@@ -74,13 +74,11 @@ module Chessclub
             color: screen.token_color(LibCui::Token::TextMuted))
         end
         screen.row(gap: 12, align: 1) do
-          screen.text("username", size: 12, nowrap: true,
-            color: screen.token_color(LibCui::Token::TextMuted))
+          label(screen, "username")
           screen.text_input("settings-user", @user_buf, "ralsina", grow: true)
         end
         screen.row(gap: 12, align: 1) do
-          screen.text("site", size: 12, nowrap: true,
-            color: screen.token_color(LibCui::Token::TextMuted))
+          label(screen, "site")
           pick_site(screen)
         end
 
@@ -89,23 +87,19 @@ module Chessclub
             color: screen.token_color(LibCui::Token::TextMuted))
         end
         screen.row(gap: 12, align: 1) do
-          screen.text("provider", size: 12, nowrap: true,
-            color: screen.token_color(LibCui::Token::TextMuted))
+          label(screen, "provider")
           pick_provider(screen)
         end
         screen.row(gap: 12, align: 1) do
-          screen.text("endpoint", size: 12, nowrap: true,
-            color: screen.token_color(LibCui::Token::TextMuted))
+          label(screen, "endpoint")
           screen.text_input("settings-base", @base_buf, "https://api.z.ai/api/coding/paas/v4", grow: true)
         end
         screen.row(gap: 12, align: 1) do
-          screen.text("model", size: 12, nowrap: true,
-            color: screen.token_color(LibCui::Token::TextMuted))
+          label(screen, "model")
           screen.text_input("settings-model", @model_buf, "glm-5.3-flash", grow: true)
         end
         screen.row(gap: 12, align: 1) do
-          screen.text("api key", size: 12, nowrap: true,
-            color: screen.token_color(LibCui::Token::TextMuted))
+          label(screen, "api key")
           screen.text_input("settings-key", @key_buf, "the endpoint's key", grow: true)
         end
 
@@ -114,13 +108,11 @@ module Chessclub
             color: screen.token_color(LibCui::Token::TextMuted))
         end
         screen.row(gap: 12, align: 1) do
-          screen.text("depth", size: 12, nowrap: true,
-            color: screen.token_color(LibCui::Token::TextMuted))
+          label(screen, "depth")
           screen.text_input("settings-depth", @depth_buf, "12", grow: true)
         end
         screen.row(gap: 12, align: 1) do
-          screen.text("pieces", size: 12, nowrap: true,
-            color: screen.token_color(LibCui::Token::TextMuted))
+          label(screen, "pieces")
           pick_pieces(screen)
         end
 
@@ -210,6 +202,15 @@ module Chessclub
 
       Dir.mkdir_p(File.dirname(path))
       File.write(path, merged.to_yaml)
+    end
+
+    # The label of one settings row, in a fixed slot: natural-width
+    # labels made every input start at a different x.
+    private def label(screen : Cui::Frame, text : String) : Nil
+      screen.fixed_box(LibCui::Dir::Row, 70, gap: 0) do
+        screen.text(text, size: 12, nowrap: true,
+          color: screen.token_color(LibCui::Token::TextMuted))
+      end
     end
 
     private def buffer_of(text : String) : Bytes
