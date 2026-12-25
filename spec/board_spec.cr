@@ -60,12 +60,14 @@ module Chessclub
         board.square_at(360.0_f32, 360.0_f32, 640.0_f32, 640.0_f32).should eq(Square.parse("e4"))
       end
 
-      it "mirrors when flipped" do
+      it "rotates when flipped: Black's view, h8 at the bottom-left" do
         board = Board.new
         board.flipped = true
 
-        board.square_at(5.0_f32, 635.0_f32, 640.0_f32, 640.0_f32).should eq(Square.parse("h1"))
-        board.square_at(635.0_f32, 5.0_f32, 640.0_f32, 640.0_f32).should eq(Square.parse("a8"))
+        board.square_at(5.0_f32, 635.0_f32, 640.0_f32, 640.0_f32).should eq(Square.parse("h8"))
+        board.square_at(635.0_f32, 5.0_f32, 640.0_f32, 640.0_f32).should eq(Square.parse("a1"))
+        board.square_at(5.0_f32, 5.0_f32, 640.0_f32, 640.0_f32).should eq(Square.parse("h1"))
+        board.square_at(635.0_f32, 635.0_f32, 640.0_f32, 640.0_f32).should eq(Square.parse("a8"))
       end
 
       it "is nil outside the board" do

@@ -1036,10 +1036,23 @@ module Chessclub
       @flight = Flight.new(move, piece, backwards ? nil : captured, backwards, Time.instant)
     end
 
+    # The board shows the coached player's side at the bottom — the
+    # way they experienced the game — and only falls back to the
+    # White-at-bottom standard when neither player is the user (an
+    # imported or demo game).
+    private def my_side : Symbol?
+      return if @user.empty?
+      return :white if @game.white.downcase == @user.downcase
+      return :black if @game.black.downcase == @user.downcase
+
+      nil
+    end
+
     private def draw_board(screen : Cui::Frame) : Square?
       position = active_position
       board = Board.new(position.fen)
       board.piece_set = @pieces
+      board.flipped = my_side == :black
       board.flight = @flight
       board.last_move = (@branch || @game).last_move.try { |move| {move.from, move.to} }
       board.arrow_cache = @arrow_cache

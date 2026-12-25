@@ -245,7 +245,7 @@ module Chessclub
       return unless column.in?(0..7) && row.in?(0..7)
 
       if flipped?
-        Square.new(7 - column, 7 - row)
+        Square.new(7 - column, row)
       else
         Square.new(column, 7 - row)
       end
@@ -278,7 +278,7 @@ module Chessclub
 
       8.times do |row|
         8.times do |column|
-          square = flipped? ? Square.new(7 - column, 7 - row) : Square.new(column, 7 - row)
+          square = flipped? ? Square.new(7 - column, row) : Square.new(column, 7 - row)
           area = LibCui::Rect.new(x: left + column * cell, y: top + row * cell, w: cell, h: cell)
           draw_square(ui, square, area, corners, (row + column).even?)
         end
@@ -369,7 +369,7 @@ module Chessclub
       mover_area = nil
       8.times do |row|
         8.times do |column|
-          square = flipped? ? Square.new(7 - column, 7 - row) : Square.new(column, 7 - row)
+          square = flipped? ? Square.new(7 - column, row) : Square.new(column, 7 - row)
           piece = piece_at(square)
           next unless piece
 
@@ -394,7 +394,7 @@ module Chessclub
 
       8.times do |row|
         8.times do |column|
-          square = flipped? ? Square.new(7 - column, 7 - row) : Square.new(column, 7 - row)
+          square = flipped? ? Square.new(7 - column, row) : Square.new(column, 7 - row)
           light = (row + column).even?
           color = light ? DARK : LIGHT
           x = left + column * cell
