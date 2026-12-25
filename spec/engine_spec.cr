@@ -69,7 +69,6 @@ module Chessclub
       Review.classify(0.16, false, false, false, 0.50, 0.34).should eq(Label::Mistake)
       Review.classify(0.40, false, false, false, 0.60, 0.20).should eq(Label::Blunder)
     end
-
     it "honors the special grades" do
       Review.classify(0.0, true, true, false, 0.50, 0.50).should eq(Label::Great)      # the only good move
       Review.classify(0.0, true, true, true, 0.50, 0.50).should eq(Label::Brilliant)   # ...and a sacrifice
@@ -112,6 +111,48 @@ module Chessclub
     it "has white play the odd move numbers" do
       Review.mover_of(1).should eq(Side::White)
       Review.mover_of(2).should eq(Side::Black)
+    end
+  end
+
+  describe Accuracy do
+    it "reads win chances off a logistic, mates as certainties" do
+      Accuracy.win_percent(Score.new(0), Side::White).should eq(50.0)
+      Accuracy.win_percent(Score.new(300), Side::White).should be_close(75.1, 0.1)
+      Accuracy.win_percent(Score.new(300), Side::Black).should be_close(24.9, 0.1)
+      Accuracy.win_percent(Score.mate(3), Side::White).should eq(100.0)
+      Accuracy.win_percent(Score.mate(-3), Side::White).should eq(0.0)
+    end
+
+    it "scores a crushing blunder in the teens, and steady play 100" do
+      # A move that costs nothing scores exactly 100 — the formula's anchor.
+      Accuracy.move(Score.new(0), Score.new(0), Side::White).should eq(100.0)
+      # +2.0 dropped to -3.0: a crushing blunder.
+      Accuracy.move(Score.new(200), Score.new(-300), Side::White).should be_close(12.9, 0.3)
+      # Delivering the announced mate is not punished. (A delivered mate
+      # is white-centric positive: the side to move — Black — is mated.)
+      Accuracy.move(Score.mate(2), Score.new(10_000, 0), Side::White).should eq(100.0)
+      # Missing a mate in one, down to a dead-even position, is near-worst.
+      Accuracy.move(Score.mate(1), Score.new(0), Side::White).should be < 10.0
+      # An improving move cannot score over 100.
+      Accuracy.move(Score.new(-300), Score.new(300), Side::White).should eq(100.0)
+    end
+
+    it "averages each side's moves once the whole game is judged" do
+      game = Game.load("1. e4 e5 1-0")
+      verdicts = {
+        0 => Verdict.new(0, Score.new(0), nil, nil, [] of Line),
+        1 => Verdict.new(1, Score.new(30), nil, nil, [] of Line),
+        2 => Verdict.new(2, Score.new(500), nil, nil, [] of Line),
+      }
+      judgements = Review.of(game, verdicts)
+      totals = Accuracy.game(judgements, game.size) || raise "every move was judged"
+
+      totals.white.should eq(100.0) # e4 lost nothing
+      black = totals.black || raise "black moved in this game"
+      black.should be_close(20.8, 0.3)
+
+      # Not all of the positions are judged yet: no score is claimed.
+      Accuracy.game(judgements, 3).should be_nil
     end
   end
 

@@ -529,4 +529,70 @@ module Chessclub
       ply.odd? ? Side::White : Side::Black
     end
   end
+
+  # The accuracy score chess.com shows for a reviewed game, as the
+  # community has reverse-engineered it: a move's accuracy falls off
+  # exponentially with the drop it causes in the mover's chance of
+  # winning — read off a logistic of the evaluation — and a game's
+  # accuracy is the mean of its moves'. Chess.com's own model is private;
+  # this lands within a fraction of a point of it on ordinary games.
+  module Accuracy
+    CURVE = 0.00368208 # the logistic's slope, in inverse centipawns
+    GAIN  =   103.1668 # scales the curve so no drop scores 100
+    DECAY =    0.04354 # how fast accuracy falls per point of win chance lost
+    SHIFT =     3.1669 # keeps a move that loses nothing at exactly 100
+
+    # Each side's accuracy over the whole game; a side that did not move
+    # at all (or whose moves are not all judged) has none.
+    record Totals, white : Float64?, black : Float64?
+
+    # The chance of winning a position, 0..100, from `mover`'s point of
+    # view: a mate is certainty, anything else a logistic curve over the
+    # centipawns.
+    def self.win_percent(score : Score, mover : Side) : Float64
+      score = score.for(mover)
+      return score.centipawns >= 0 ? 100.0 : 0.0 if score.mate_in
+
+      100.0 / (1.0 + Math.exp(-CURVE * score.centipawns))
+    end
+
+    # One move's accuracy: an exponential of how much win chance it
+    # threw away — steady play hovers near 100, a blunder crashes
+    # toward single digits, and a move that improves the position
+    # cannot score above 100.
+    def self.move(before : Score, after : Score, mover : Side) : Float64
+      drop = win_percent(before, mover) - win_percent(after, mover)
+      return 100.0 if drop <= 0.0
+
+      value = GAIN * Math.exp(-DECAY * drop) - SHIFT
+      value.clamp(0.0, 100.0)
+    end
+
+    # Both sides' accuracy over a game once every one of its moves is
+    # judged; nil while the analysis is short.
+    def self.game(judgements : Hash(Int32, Judgement), size : Int32) : Totals?
+      return unless judgements.size >= size && size > 0
+
+      white_sum = 0.0
+      white_moves = 0
+      black_sum = 0.0
+      black_moves = 0
+      judgements.each_value do |judgement|
+        mover = Review.mover_of(judgement.ply)
+        value = move(judgement.before, judgement.after, mover)
+        if mover.white?
+          white_sum += value
+          white_moves += 1
+        else
+          black_sum += value
+          black_moves += 1
+        end
+      end
+      Totals.new(mean(white_sum, white_moves), mean(black_sum, black_moves))
+    end
+
+    private def self.mean(sum : Float64, count : Int32) : Float64?
+      count > 0 ? sum / count : nil
+    end
+  end
 end

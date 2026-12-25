@@ -1157,6 +1157,11 @@ module Chessclub
         end
       end
 
+      # Chess.com-style accuracy for both sides, once every move of the
+      # game is judged; hidden while the analysis runs, the way chess.com
+      # only shows it for a finished review.
+      draw_accuracy(screen)
+
       draw_what_if(screen)
 
       # The opening gets a line of its own: its names run long, and the
@@ -1168,6 +1173,21 @@ module Chessclub
       if label = @game.opening_label || @opening_label
         screen.text(label, size: 12, nowrap: true,
           color: screen.token_color(LibCui::Token::TextSecondary))
+      end
+    end
+
+    # The two accuracy badges — chess.com shows one percentage per
+    # player for a finished review — below the facts row.
+    private def draw_accuracy(screen : Cui::Frame) : Nil
+      totals = Accuracy.game(@judgements, @game.size) || return
+
+      screen.row(gap: 8) do
+        if white = totals.white
+          screen.badge("White #{("%.1f" % white)}%")
+        end
+        if black = totals.black
+          screen.badge("Black #{("%.1f" % black)}%")
+        end
       end
     end
 
