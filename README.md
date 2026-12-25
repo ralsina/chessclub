@@ -20,9 +20,10 @@ one window. The layout follows the window, from wide to tall-and-narrow:
   expected points (Brilliant, Great, Best, Excellent, Good, Miss, Inaccuracy,
   Mistake, Blunder) with the marks on the scoresheet, plus the per-player
   accuracy percentage once the review is done.
-- **Your language** — the interface speaks English and Spanish
-  (`--lang`, the `lang` setting, or the menu in the settings window); the
-  coach answers in it too.
+- **Your language** — the interface speaks English, Spanish, Portuguese,
+  French and German (`--lang`, the `lang` setting, or the menu in the
+  settings window); the coach answers in it too. Adding another is one
+  dictionary in `src/lang.cr`.
 - **The numbers around the board** — an evaluation bar, the engine's better
   move drawn as an arrow, captured material under the board, and for timed
   games the clock left after every move with a bar that drains with it.

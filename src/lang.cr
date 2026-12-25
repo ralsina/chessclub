@@ -4,10 +4,21 @@ module Chessclub
   # language does not translate shows as the key — English. Names of
   # things the sites send (players, openings, time controls they name
   # themselves) are data and come through as they arrived.
+  #
+  # Adding a language is one dictionary here: name it in NAMES, write
+  # its Hash covering the same keys as ES, give it a spot in
+  # DICTIONARIES and ENDINGS, and the settings menu, the --lang flag
+  # and the spec that checks completeness take it from there.
   module Lang
     # The languages the interface speaks, by their codes, named as they
     # name themselves.
-    NAMES = {"en" => "English", "es" => "Español"}
+    NAMES = {"en" => "English", "es" => "Español", "pt" => "Português",
+             "fr" => "Français", "de" => "Deutsch"}
+
+    # What the coach's instructions call each language (NAMES holds the
+    # endonyms; the prompt is written in English).
+    COACH_NAMES = {"es" => "Spanish", "pt" => "Portuguese",
+                   "fr" => "French", "de" => "German"}
 
     @@current : String = "en"
 
@@ -101,10 +112,309 @@ module Chessclub
       "Black wins by checkmate"                   => "Ganan las negras por jaque mate",
     }
 
+    PT = {
+      # Picker
+      "Latest games"                                 => "Últimas partidas",
+      "Settings"                                     => "Configurações",
+      "Import…"                                      => "Importar…",
+      "Import a game"                                => "Importar uma partida",
+      "Paste the PGN of a game, headers and all"     => "Cole o PGN de uma partida, com os cabeçalhos",
+      "Import"                                       => "Importar",
+      "Try again"                                    => "Tentar de novo",
+      "Could not fetch the games"                    => "Não foi possível buscar as partidas",
+      "Fetching @%{user}'s latest games on %{site}…" => "Buscando as últimas partidas de @%{user} em %{site}…",
+      "No games in the last two months."             => "Sem partidas nos últimos dois meses.",
+      "as White"                                     => "de brancas",
+      "as Black"                                     => "de pretas",
+      "win"                                          => "vitória",
+      "loss"                                         => "derrota",
+      "draw"                                         => "empate",
+      "bullet"                                       => "bala",
+      "rapid"                                        => "rápidas",
+      "classical"                                    => "clássicas",
+      "daily"                                        => "diárias",
+
+      # Settings
+      "Games"                             => "Partidas",
+      "Coach"                             => "Treinador",
+      "Engine & pieces"                   => "Motor e peças",
+      "username"                          => "usuário",
+      "site"                              => "site",
+      "provider"                          => "provedor",
+      "model"                             => "modelo",
+      "api key"                           => "chave API",
+      "depth"                             => "profundidade",
+      "pieces"                            => "peças",
+      "language"                          => "idioma",
+      "Save"                              => "Salvar",
+      "saved ✓"                           => "salvo ✓",
+      "back to the games without saving:" => "voltar às partidas sem salvar:",
+      "back"                              => "voltar",
+
+      # The review
+      "move %{n} of %{m}"                                                                                         => "jogada %{n} de %{m}",
+      "playing"                                                                                                   => "em jogo",
+      "White %{a}%"                                                                                               => "Brancas %{a}%",
+      "Black %{a}%"                                                                                               => "Pretas %{a}%",
+      "White"                                                                                                     => "Brancas",
+      "Black"                                                                                                     => "Pretas",
+      "what if"                                                                                                   => "e se?",
+      "back to the game"                                                                                          => "voltar à partida",
+      "from the start position"                                                                                   => "desde a posição inicial",
+      "from move %{n}"                                                                                            => "desde a jogada %{n}",
+      "from move %{n} — instead of %{move}"                                                                       => "desde a jogada %{n} — em vez de %{move}",
+      "step with"                                                                                                 => "navegue com",
+      "engine off"                                                                                                => "motor desligado",
+      "Stockfish · depth %{n}"                                                                                    => "Stockfish · profundidade %{n}",
+      "The engine is off"                                                                                         => "O motor está desligado",
+      "It sees the board, the engine's verdicts and its lines — ask why a move was bad, or what to play instead." => "Vê o tabuleiro, os veredictos do motor e suas linhas: pergunte por que uma jogada foi ruim, ou o que jogar em seu lugar.",
+      "the engine is thinking…"                                                                                   => "o motor está pensando…",
+      "judging move %{n} of %{m}"                                                                                 => "avaliando jogada %{n} de %{m}",
+      "Judging the moves with Stockfish — %{done} of %{total}…"                                                   => "Avaliando as jogadas com Stockfish — %{done} de %{total}…",
+      "The coach is reading the game…"                                                                            => "O treinador está lendo a partida…",
+      "thinking…"                                                                                                 => "pensando…",
+      "reading the game…"                                                                                         => "lendo a partida…",
+
+      # The coach's panel
+      "The coach is off."                                                                                                                                                        => "O treinador está desligado.",
+      "no endpoint configured"                                                                                                                                                   => "sem endpoint configurado",
+      "%{note}: set --llm-base-url and --llm-model, or --llm-provider jimmy for the free chatjimmy.ai coach (see --help), in ~/.config/chessclub/config.yml or the environment." => "%{note}: configure --llm-base-url e --llm-model, ou --llm-provider jimmy para o treinador gratuito de chatjimmy.ai (ver --help), em ~/.config/chessclub/config.yml ou no ambiente.",
+      "Let's go through this game together — step through the moves, or ask me anything."                                                                                        => "Vamos revisar esta partida juntos: percorra as jogadas ou pergunte-me o que quiser.",
+      "Ask the coach about this position."                                                                                                                                       => "Pergunte ao treinador sobre esta posição.",
+      "Ask about this move…"                                                                                                                                                     => "Pergunte sobre esta jogada…",
+
+      # How a game ended
+      "White wins"                                => "Vitória das brancas",
+      "Black wins"                                => "Vitória das pretas",
+      "Draw"                                      => "Empate",
+      "Draw by stalemate"                         => "Empate por afogamento",
+      "Draw by repetition or the fifty-move rule" => "Empate por repetição ou a regra das cinquenta jogadas",
+      "White wins by checkmate"                   => "Vitória das brancas por xeque-mate",
+      "Black wins by checkmate"                   => "Vitória das pretas por xeque-mate",
+    }
+
+    FR = {
+      # Picker
+      "Latest games"                                 => "Dernières parties",
+      "Settings"                                     => "Paramètres",
+      "Import…"                                      => "Importer…",
+      "Import a game"                                => "Importer une partie",
+      "Paste the PGN of a game, headers and all"     => "Collez le PGN d'une partie, en-têtes comprises",
+      "Import"                                       => "Importer",
+      "Try again"                                    => "Réessayer",
+      "Could not fetch the games"                    => "Impossible de récupérer les parties",
+      "Fetching @%{user}'s latest games on %{site}…" => "Récupération des dernières parties de @%{user} sur %{site}…",
+      "No games in the last two months."             => "Pas de parties ces deux derniers mois.",
+      "as White"                                     => "avec les blancs",
+      "as Black"                                     => "avec les noirs",
+      "win"                                          => "victoire",
+      "loss"                                         => "défaite",
+      "draw"                                         => "nulle",
+      "bullet"                                       => "bullet",
+      "rapid"                                        => "rapides",
+      "classical"                                    => "classiques",
+      "daily"                                        => "quotidiennes",
+
+      # Settings
+      "Games"                             => "Parties",
+      "Coach"                             => "Coach",
+      "Engine & pieces"                   => "Moteur et pièces",
+      "username"                          => "utilisateur",
+      "site"                              => "site",
+      "provider"                          => "fournisseur",
+      "model"                             => "modèle",
+      "api key"                           => "clé API",
+      "depth"                             => "profondeur",
+      "pieces"                            => "pièces",
+      "language"                          => "langue",
+      "Save"                              => "Enregistrer",
+      "saved ✓"                           => "enregistré ✓",
+      "back to the games without saving:" => "revenir aux parties sans enregistrer :",
+      "back"                              => "retour",
+
+      # The review
+      "move %{n} of %{m}"                                                                                         => "coup %{n} sur %{m}",
+      "playing"                                                                                                   => "en cours",
+      "White %{a}%"                                                                                               => "Blancs %{a}%",
+      "Black %{a}%"                                                                                               => "Noirs %{a}%",
+      "White"                                                                                                     => "Blancs",
+      "Black"                                                                                                     => "Noirs",
+      "what if"                                                                                                   => "et si… ?",
+      "back to the game"                                                                                          => "revenir à la partie",
+      "from the start position"                                                                                   => "depuis la position initiale",
+      "from move %{n}"                                                                                            => "depuis le coup %{n}",
+      "from move %{n} — instead of %{move}"                                                                       => "depuis le coup %{n} — au lieu de %{move}",
+      "step with"                                                                                                 => "navigue avec",
+      "engine off"                                                                                                => "moteur éteint",
+      "Stockfish · depth %{n}"                                                                                    => "Stockfish · profondeur %{n}",
+      "The engine is off"                                                                                         => "Le moteur est éteint",
+      "It sees the board, the engine's verdicts and its lines — ask why a move was bad, or what to play instead." => "Il voit l'échiquier, les verdicts du moteur et ses lignes : demande pourquoi un coup était mauvais, ou quoi jouer à la place.",
+      "the engine is thinking…"                                                                                   => "le moteur réfléchit…",
+      "judging move %{n} of %{m}"                                                                                 => "évaluation du coup %{n} sur %{m}",
+      "Judging the moves with Stockfish — %{done} of %{total}…"                                                   => "Évaluation des coups avec Stockfish — %{done} sur %{total}…",
+      "The coach is reading the game…"                                                                            => "Le coach lit la partie…",
+      "thinking…"                                                                                                 => "réfléchit…",
+      "reading the game…"                                                                                         => "lit la partie…",
+
+      # The coach's panel
+      "The coach is off."                                                                                                                                                        => "Le coach est éteint.",
+      "no endpoint configured"                                                                                                                                                   => "aucun endpoint configuré",
+      "%{note}: set --llm-base-url and --llm-model, or --llm-provider jimmy for the free chatjimmy.ai coach (see --help), in ~/.config/chessclub/config.yml or the environment." => "%{note} : configurez --llm-base-url et --llm-model, ou --llm-provider jimmy pour le coach gratuit de chatjimmy.ai (voir --help), dans ~/.config/chessclub/config.yml ou l'environnement.",
+      "Let's go through this game together — step through the moves, or ask me anything."                                                                                        => "Parcourons cette partie ensemble : avance dans les coups ou demande-moi ce que tu veux.",
+      "Ask the coach about this position."                                                                                                                                       => "Demande au coach à propos de cette position.",
+      "Ask about this move…"                                                                                                                                                     => "Pose une question sur ce coup…",
+
+      # How a game ended
+      "White wins"                                => "Victoire des blancs",
+      "Black wins"                                => "Victoire des noirs",
+      "Draw"                                      => "Nulle",
+      "Draw by stalemate"                         => "Nulle par pat",
+      "Draw by repetition or the fifty-move rule" => "Nulle par répétition ou règle des cinquante coups",
+      "White wins by checkmate"                   => "Victoire des blancs par mat",
+      "Black wins by checkmate"                   => "Victoire des noirs par mat",
+    }
+
+    DE = {
+      # Picker
+      "Latest games"                                 => "Neueste Partien",
+      "Settings"                                     => "Einstellungen",
+      "Import…"                                      => "Importieren…",
+      "Import a game"                                => "Eine Partie importieren",
+      "Paste the PGN of a game, headers and all"     => "Füge den PGN einer Partie ein, mit Kopfzeilen",
+      "Import"                                       => "Importieren",
+      "Try again"                                    => "Erneut versuchen",
+      "Could not fetch the games"                    => "Partien konnten nicht geladen werden",
+      "Fetching @%{user}'s latest games on %{site}…" => "Neueste Partien von @%{user} auf %{site} werden geladen…",
+      "No games in the last two months."             => "Keine Partien in den letzten zwei Monaten.",
+      "as White"                                     => "mit Weiß",
+      "as Black"                                     => "mit Schwarz",
+      "win"                                          => "Sieg",
+      "loss"                                         => "Niederlage",
+      "draw"                                         => "Remis",
+      "bullet"                                       => "Bullet",
+      "rapid"                                        => "Schnell",
+      "classical"                                    => "Klassisch",
+      "daily"                                        => "Täglich",
+
+      # Settings
+      "Games"                             => "Partien",
+      "Coach"                             => "Trainer",
+      "Engine & pieces"                   => "Engine & Figuren",
+      "username"                          => "Benutzer",
+      "site"                              => "Seite",
+      "provider"                          => "Anbieter",
+      "model"                             => "Modell",
+      "api key"                           => "API-Schlüssel",
+      "depth"                             => "Tiefe",
+      "pieces"                            => "Figuren",
+      "language"                          => "Sprache",
+      "Save"                              => "Speichern",
+      "saved ✓"                           => "gespeichert ✓",
+      "back to the games without saving:" => "zurück zu den Partien, ohne zu speichern:",
+      "back"                              => "Zurück",
+
+      # The review
+      "move %{n} of %{m}"                                                                                         => "Zug %{n} von %{m}",
+      "playing"                                                                                                   => "läuft",
+      "White %{a}%"                                                                                               => "Weiß %{a}%",
+      "Black %{a}%"                                                                                               => "Schwarz %{a}%",
+      "White"                                                                                                     => "Weiß",
+      "Black"                                                                                                     => "Schwarz",
+      "what if"                                                                                                   => "Was wenn?",
+      "back to the game"                                                                                          => "zurück zur Partie",
+      "from the start position"                                                                                   => "ab der Startstellung",
+      "from move %{n}"                                                                                            => "ab Zug %{n}",
+      "from move %{n} — instead of %{move}"                                                                       => "ab Zug %{n} — statt %{move}",
+      "step with"                                                                                                 => "navigiere mit",
+      "engine off"                                                                                                => "Engine aus",
+      "Stockfish · depth %{n}"                                                                                    => "Stockfish · Tiefe %{n}",
+      "The engine is off"                                                                                         => "Die Engine ist aus",
+      "It sees the board, the engine's verdicts and its lines — ask why a move was bad, or what to play instead." => "Er sieht das Brett, die Urteile der Engine und ihre Varianten: frag, warum ein Zug schlecht war, oder was du stattdessen spielen kannst.",
+      "the engine is thinking…"                                                                                   => "die Engine denkt…",
+      "judging move %{n} of %{m}"                                                                                 => "Zug %{n} von %{m} wird bewertet",
+      "Judging the moves with Stockfish — %{done} of %{total}…"                                                   => "Züge werden mit Stockfish bewertet — %{done} von %{total}…",
+      "The coach is reading the game…"                                                                            => "Der Trainer liest die Partie…",
+      "thinking…"                                                                                                 => "denkt…",
+      "reading the game…"                                                                                         => "liest die Partie…",
+
+      # The coach's panel
+      "The coach is off."                                                                                                                                                        => "Der Trainer ist aus.",
+      "no endpoint configured"                                                                                                                                                   => "kein Endpoint konfiguriert",
+      "%{note}: set --llm-base-url and --llm-model, or --llm-provider jimmy for the free chatjimmy.ai coach (see --help), in ~/.config/chessclub/config.yml or the environment." => "%{note}: setze --llm-base-url und --llm-model, oder --llm-provider jimmy für den kostenlosen chatjimmy.ai-Trainer (siehe --help), in ~/.config/chessclub/config.yml oder der Umgebung.",
+      "Let's go through this game together — step through the moves, or ask me anything."                                                                                        => "Gehen wir diese Partie gemeinsam durch: blättere durch die Züge oder frag mich alles.",
+      "Ask the coach about this position."                                                                                                                                       => "Frag den Trainer zu dieser Stellung.",
+      "Ask about this move…"                                                                                                                                                     => "Frag zu diesem Zug…",
+
+      # How a game ended
+      "White wins"                                => "Weiß gewinnt",
+      "Black wins"                                => "Schwarz gewinnt",
+      "Draw"                                      => "Remis",
+      "Draw by stalemate"                         => "Remis durch Patt",
+      "Draw by repetition or the fifty-move rule" => "Remis durch Wiederholung oder die 50-Züge-Regel",
+      "White wins by checkmate"                   => "Weiß gewinnt durch Schachmatt",
+      "Black wins by checkmate"                   => "Schwarz gewinnt durch Schachmatt",
+    }
+
+    DICTIONARIES = {"es" => ES, "pt" => PT, "fr" => FR, "de" => DE}
+
+    # The endings the sites word themselves — chess.com writes whole
+    # sentences like "ralsina won on time" — one vocabulary per
+    # language, each an ordered list of (phrase, translation).
+    ENDINGS = {
+      "es" => [
+        {" won on time", " ganó por tiempo"},
+        {" won by checkmate", " ganó por jaque mate"},
+        {" won by resignation", " ganó por abandono"},
+        {" resigned", " abandonó"},
+        {" abandoned", " dejó la partida"},
+        {" agreed to a draw", " acordó tablas"},
+        {" disconnected", " se desconectó"},
+        {" checkmated ", " dio jaque mate a "},
+        {"Game aborted", "Partida interrumpida"},
+        {"Time forfeit", "Tiempo agotado"},
+      ],
+      "pt" => [
+        {" won on time", " venceu no tempo"},
+        {" won by checkmate", " venceu por xeque-mate"},
+        {" won by resignation", " venceu por desistência"},
+        {" resigned", " desistiu"},
+        {" abandoned", " deixou a partida"},
+        {" agreed to a draw", " concordou com o empate"},
+        {" disconnected", " desconectou-se"},
+        {" checkmated ", " deu xeque-mate em "},
+        {"Game aborted", "Partida interrompida"},
+        {"Time forfeit", "Tempo esgotado"},
+      ],
+      "fr" => [
+        {" won on time", " a gagné au temps"},
+        {" won by checkmate", " a gagné par mat"},
+        {" won by resignation", " a gagné par abandon"},
+        {" resigned", " a abandonné"},
+        {" abandoned", " a quitté la partie"},
+        {" agreed to a draw", " a accepté la nulle"},
+        {" disconnected", " s'est déconnecté"},
+        {" checkmated ", " a maté "},
+        {"Game aborted", "Partie interrompue"},
+        {"Time forfeit", "Temps écoulé"},
+      ],
+      "de" => [
+        {" won on time", " gewann auf Zeit"},
+        {" won by checkmate", " gewann durch Schachmatt"},
+        {" won by resignation", " gewann durch Aufgabe"},
+        {" resigned", " gab auf"},
+        {" abandoned", " verließ die Partie"},
+        {" agreed to a draw", " einigte sich auf Remis"},
+        {" disconnected", " trennte die Verbindung"},
+        {" checkmated ", " setzte Schachmatt "},
+        {"Game aborted", "Partie abgebrochen"},
+        {"Time forfeit", "Zeit überschritten"},
+      ],
+    }
+
     # The translated text for a piece of interface, with optional
     # %{name} substitutions.
     def self.t(key : String, **subs) : String
-      text = @@current == "es" ? ES.fetch(key, key) : key
+      text = DICTIONARIES[@@current]?.try(&.fetch(key, key)) || key
       subs.each do |name, value|
         text = text.gsub("%{#{name}}", value.to_s)
       end
@@ -114,27 +424,23 @@ module Chessclub
     # What the coach is told about the language, appended to its
     # instructions: an empty string means its English is fine.
     def self.coach_instruction : String
-      @@current == "es" ? "The player speaks Spanish. Write all of your replies in Spanish." : ""
+      name = COACH_NAMES[@@current]? || return ""
+
+      "The player speaks #{name}. Write all of your replies in #{name}."
     end
 
-    # The endings the sites word themselves — chess.com writes whole
-    # sentences like "ralsina won on time" — in the interface's
-    # language. The vocabulary is small; anything outside it shows as it
-    # came.
+    # The endings the sites word themselves, in the interface's
+    # language. The vocabulary is small; anything outside it shows as
+    # it came.
     def self.outcome(text : String) : String
-      return t(text) if ES.has_key?(text)
-      return text unless @@current == "es"
+      return t(text) if DICTIONARIES[@@current]?.try(&.has_key?(text))
 
-      text.gsub(" won on time", " ganó por tiempo")
-        .gsub(" won by checkmate", " ganó por jaque mate")
-        .gsub(" won by resignation", " ganó por abandono")
-        .gsub(" resigned", " abandonó")
-        .gsub(" abandoned", " dejó la partida")
-        .gsub(" agreed to a draw", " acordó tablas")
-        .gsub(" disconnected", " se desconectó")
-        .gsub(" checkmated ", " dio jaque mate a ")
-        .gsub("Game aborted", "Partida interrumpida")
-        .gsub("Time forfeit", "Tiempo agotado")
+      ENDINGS[@@current]?.try do |vocabulary|
+        vocabulary.each do |phrase, translated|
+          text = text.gsub(phrase, translated)
+        end
+      end
+      text
     end
   end
 end

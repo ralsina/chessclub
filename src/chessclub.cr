@@ -38,7 +38,8 @@ module Chessclub
                        is truer and slower (a 45-move game takes about 6
                        seconds at 12 and 15 at 14). 0 turns the engine off
                        [default: 12].
-      --lang=<code>    The interface's language: en or es [default: en].
+      --lang=<code>    The interface's language: en, es, pt, fr or de
+                       [default: en].
       --no-coach    Run without the coach, even when configured: no
                     endpoint is asked and the readiness gate skips it.
       --llm-provider=<p>  Which kind of coach to ask: openai, an

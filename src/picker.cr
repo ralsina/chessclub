@@ -156,7 +156,7 @@ module Chessclub
                  when :loss then LibCui::Tone::Danger
                  else            LibCui::Tone::Neutral
                  end
-          screen.fixed_box(LibCui::Dir::Row, 56, gap: 0) do
+          screen.fixed_box(LibCui::Dir::Row, 82, gap: 0) do
             screen.badge(Lang.t(outcome.to_s), tone: tone)
           end
           screen.fixed_box(LibCui::Dir::Row, 62, gap: 0) do
