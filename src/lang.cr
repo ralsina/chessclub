@@ -68,6 +68,8 @@ module Chessclub
       "Save"                              => "Guardar",
       "saved ✓"                           => "guardado ✓",
       "back to the games without saving:" => "volver a las partidas sin guardar:",
+      "Copy the coach's text"             => "Copiar el texto del entrenador",
+      "Close"                             => "Cerrar",
       "back"                              => "volver",
 
       # The review
@@ -152,6 +154,8 @@ module Chessclub
       "Save"                              => "Salvar",
       "saved ✓"                           => "salvo ✓",
       "back to the games without saving:" => "voltar às partidas sem salvar:",
+      "Copy the coach's text"             => "Copiar o texto do treinador",
+      "Close"                             => "Fechar",
       "back"                              => "voltar",
 
       # The review
@@ -236,6 +240,8 @@ module Chessclub
       "Save"                              => "Enregistrer",
       "saved ✓"                           => "enregistré ✓",
       "back to the games without saving:" => "revenir aux parties sans enregistrer :",
+      "Copy the coach's text"             => "Copier le texte du coach",
+      "Close"                             => "Fermer",
       "back"                              => "retour",
 
       # The review
@@ -320,6 +326,8 @@ module Chessclub
       "Save"                              => "Speichern",
       "saved ✓"                           => "gespeichert ✓",
       "back to the games without saving:" => "zurück zu den Partien, ohne zu speichern:",
+      "Copy the coach's text"             => "Den Trainertext kopieren",
+      "Close"                             => "Schließen",
       "back"                              => "Zurück",
 
       # The review

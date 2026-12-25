@@ -211,6 +211,27 @@ module Cui
       LibCui.icon_button_ex(@ui, glyph, pointerof(opts)) != 0
     end
 
+    # Icon button that copies `text` to the clipboard and confirms with
+    # a check. `id` tells buttons with the same text apart. Returns true
+    # on the frame it is clicked.
+    def copy_button(text : String, id : String = "copy") : Bool
+      LibCui.copy_button(@ui, id, text) != 0
+    end
+
+    # A code editor over `buffer`; read only still selects, and Ctrl+C
+    # copies the selection (the plain text fields cannot copy out).
+    def code_editor(id : String, buffer : Bytes, lang : String = "text",
+                    read_only : Bool = true, height : Float32 = 320.0,
+                    no_line_numbers : Bool = true) : LibCui::CodeEditorResult
+      opts = LibCui::CodeEditorOpts.new
+      opts.lang = lang
+      opts.height = height
+      opts.read_only = read_only ? 1_u8 : 0_u8
+      opts.no_line_numbers = no_line_numbers ? 1_u8 : 0_u8
+      LibCui.code_editor_ex(@ui, id, buffer.to_unsafe.as(LibC::Char*),
+        buffer.size, pointerof(opts))
+    end
+
     # Toggling controls take a pointer to a Bool you own (`pointerof(on)` in
     # the frame block); the library writes through it, immediate-mode style.
     def switch(label : String, value : Pointer(::Bool), disabled : Bool = false) : Bool
@@ -258,17 +279,22 @@ module Cui
 
     def text_area(id : String, buffer : Bytes, placeholder : String? = nil,
                   label_text : String? = nil, disabled : Bool = false,
-                  grow : Bool = false) : InputResult
-      input_with_buffer(id, buffer, placeholder, label_text, disabled, kind: :area, grow: grow)
+                  grow : Bool = false, read_only : Bool = false,
+                  height : Float32? = nil) : InputResult
+      input_with_buffer(id, buffer, placeholder, label_text, disabled, kind: :area,
+        grow: grow, read_only: read_only, height: height)
     end
 
     private def input_with_buffer(id : String, buffer : Bytes, placeholder : String?,
                                   label_text : String?, disabled : Bool, kind : Symbol,
-                                  grow : Bool) : InputResult
+                                  grow : Bool, read_only : Bool = false,
+                                  height : Float32? = nil) : InputResult
       opts = LibCui::InputOpts.new
       opts.placeholder = placeholder if placeholder
       opts.label = label_text if label_text
       opts.disabled = disabled ? 1_u8 : 0_u8
+      opts.read_only = read_only ? 1_u8 : 0_u8
+      opts.height = height if height
       if grow
         opts.width.kind = 1 # CUI_SIZE_GROW
         opts.width.value = 1.0_f32

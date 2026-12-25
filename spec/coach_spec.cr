@@ -34,6 +34,30 @@ module Chessclub
   end
 
   describe Coach do
+    it "assembles the copyable coach text" do
+      messages = [
+        Coach::ChatMessage.new("user", "why was Qf3 bad?"),
+        Coach::ChatMessage.new("assistant", "It hung a knight."),
+        Coach::ChatMessage.new("error", "the endpoint failed"),
+      ]
+      # The coach's own words only, in order.
+      Coach.copy_text(messages, {} of Int32 => String, [] of String)
+        .should eq("It hung a knight.")
+
+      # The per-move comments follow, by ply, with the game's moves.
+      comments = {2 => "takes the center", 1 => "best by test"}
+      text = Coach.copy_text(messages, comments, ["e4", "e5"]) || raise "there is text"
+      text.should contain("1| e4 — best by test")
+      text.should contain("2| e5 — takes the center")
+      first = text.index("It hung a knight.") || raise "the reply is in the text"
+      second = text.index("1| e4") || raise "the comments are in the text"
+      first.should be < second
+
+      # Nothing said at all: nothing to copy.
+      Coach.copy_text([] of Coach::ChatMessage, {} of Int32 => String, [] of String)
+        .should be_nil
+    end
+
     it "answers through an endpoint, with the position in the system prompt" do
       server, asked = Chessclub.fake_endpoint do
         {"choices" => [{"message" => {"role" => "assistant", "content" => "castle more"}}]}.to_json

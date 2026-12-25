@@ -561,6 +561,14 @@ module Chessclub
     @judged : Int32 = 0
     # Why there is no analysis, when there is none.
     @engine_note : String? = nil
+    # The coach-text copy dialog: its open flag, the text for the
+    # copy-all button, and the Bytes buffer the textarea reads.
+    @copy_open : Bool = false
+    @copy_text : String? = nil
+    @copy_buffer : Bytes = Bytes.new(16_384)
+    # The text under the editor's selection, when there is one — the
+    # copy-selection button appears while it is set.
+    @copy_selection_text : String? = nil
     @eval_bar = EvalBar.new
     @mark : PieceMark
     @robot : RobotFace
@@ -725,6 +733,7 @@ module Chessclub
       end
 
       react_to_input(screen, clicked)
+      draw_copy_dialog(screen)
 
       back ? :back : :stay
     end
@@ -1561,9 +1570,16 @@ module Chessclub
       screen.fixed_box(LibCui::Dir::Column, @layout.chat_w, gap: 10) do
         screen.row(gap: 10, align: 1) do
           @robot.draw(screen)
-          screen.fixed_box(LibCui::Dir::Column, @layout.chat_w - 38, gap: 0) do
+          screen.fixed_box(LibCui::Dir::Column, @layout.chat_w - 78, gap: 0) do
             screen.card(pad_x: 12, pad_y: 9) do
               draw_balloon(screen)
+            end
+          end
+          # The coach's words: select and copy in a dialog.
+          if coach_copy_text
+            if screen.icon_button(Cui::CUI_ICON_COPY, Lang.t("Copy the coach's text"))
+              fill_copy_buffer
+              @copy_open = true
             end
           end
         end
@@ -1580,6 +1596,57 @@ module Chessclub
         end
         draw_chat_input(screen)
       end
+    end
+
+    # Everything the coach has said, for the copy dialog; nil while it
+    # has said nothing.
+    private def coach_copy_text : String?
+      coach = @coach || return
+
+      Coach.copy_text(coach.messages, @coach_comments, @game.moves)
+    end
+
+    # The selection dialog: the coach's text in a read-only textarea —
+    # drag to select, Ctrl+C to copy — with a one-click copy-all
+    # beside it.
+    private def draw_copy_dialog(screen : Cui::Frame) : Nil
+      return unless @copy_open
+
+      screen.dialog(Lang.t("Copy the coach's text"), pointerof(@copy_open)) do
+        result = screen.code_editor("coach-copy", @copy_buffer, height: 420.0_f32)
+        @copy_selection_text = selection_text(result)
+        screen.dialog_footer do
+          screen.spacer
+          # Selecting text summons a button that copies exactly that;
+          # without a selection the button copies everything.
+          if text = @copy_selection_text
+            screen.copy_button(text, "coach-copy-selection")
+          end
+          if text = @copy_text
+            screen.copy_button(text, "coach-copy-all")
+          end
+          @copy_open = false if screen.button(Lang.t("Close"))
+        end
+      end
+    end
+
+    # The editor's selection, as text. The editor reports its caret and
+    # the selection's other end as byte offsets into the buffer.
+    private def selection_text(result : LibCui::CodeEditorResult) : String?
+      return if result.anchor == result.cursor
+
+      from = {result.anchor, result.cursor}.min.clamp(0, @copy_buffer.size)
+      to = {result.anchor, result.cursor}.max.clamp(from, @copy_buffer.size)
+      to > from ? String.new(@copy_buffer[from, to - from]) : nil
+    end
+
+    # Fills the dialog's buffer with the coach's text, once per opening.
+    private def fill_copy_buffer : Nil
+      text = coach_copy_text || return
+
+      @copy_text = text
+      @copy_buffer.fill(0)
+      text.to_slice.copy_to(@copy_buffer)
     end
 
     private def draw_messages(screen : Cui::Frame, messages : Array(Coach::ChatMessage)) : Nil

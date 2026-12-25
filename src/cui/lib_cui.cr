@@ -533,6 +533,39 @@ lib LibCui
   # Interactions
   fun button_ex = cui_button_ex(ui : Void*, label : LibC::Char*, opts : ButtonOpts*) : UInt8
   fun icon_button_ex = cui_icon_button_ex(ui : Void*, icon : LibC::Char*, opts : ButtonOpts*) : UInt8
+  fun copy_button = cui_copy_button(ui : Void*, id : LibC::Char*, text : LibC::Char*) : UInt8
+
+  struct CodeEditorOpts
+    sentinel : LibC::Int
+    lang : LibC::Char*
+    width : Size
+    height : Float32
+    size : Float32
+    tab_size : Int32
+    use_tabs : UInt8
+    read_only : UInt8
+    no_line_numbers : UInt8
+    autofocus : UInt8
+    placeholder : LibC::Char*
+  end
+
+  struct CodeEditorResult
+    changed : UInt8
+    refused : UInt8
+    focused : UInt8
+    cursor : Int32
+    anchor : Int32
+    line : Int32
+    column : Int32
+    line_count : Int32
+    length : Int32
+    bracket : Int32
+    bracket_match : Int32
+    find_matches : Int32
+    find_index : Int32
+  end
+
+  fun code_editor_ex = cui_code_editor_ex(ui : Void*, id : LibC::Char*, buf : LibC::Char*, cap : LibC::SizeT, opts : CodeEditorOpts*) : CodeEditorResult
   fun switch_ex = cui_switch_ex(ui : Void*, label : LibC::Char*, value : Void*, opts : CheckOpts*) : UInt8
   fun checkbox_ex = cui_checkbox_ex(ui : Void*, label : LibC::Char*, value : Void*, opts : CheckOpts*) : UInt8
   fun radio_ex = cui_radio_ex(ui : Void*, label : LibC::Char*, value : LibC::Int*, option : LibC::Int, opts : CheckOpts*) : UInt8

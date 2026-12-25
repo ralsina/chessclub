@@ -36,6 +36,21 @@ module Chessclub
       move you want is not there, say so plainly.
       TEXT
 
+    # Everything the coach has said, as one pasteable text: its replies
+    # in order, then the per-move comments by ply, in the same "12| Nf3
+    # — ..." shape its own listing uses. Nil when it has said nothing.
+    def self.copy_text(messages : Array(ChatMessage), comments : Hash(Int32, String),
+                       moves : Array(String)) : String?
+      parts = messages.select { |message| message.role == "assistant" }.map(&.content)
+      unless comments.empty?
+        lines = comments.to_a.sort_by { |(ply, _)| ply }.map do |ply, text|
+          "#{ply}| #{moves[ply - 1]? || ""} — #{text}"
+        end
+        parts << lines.join("\n")
+      end
+      parts.empty? ? nil : parts.join("\n\n")
+    end
+
     # What is shown in the panel.
     getter messages : Array(ChatMessage)
 
