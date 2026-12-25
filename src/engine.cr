@@ -88,6 +88,11 @@ module Chessclub
     # The deepest search the engine can be trusted with; a deeper
     # setting is clamped to this.
     abstract def max_depth : Int32
+
+    # Identifies the engine down to everything its answers depend on —
+    # which program, which build — so cached results are only reused
+    # when they would be the same again.
+    abstract def fingerprint : String
   end
 
   # Stockfish (or any UCI engine), asked to evaluate positions one at a
@@ -108,6 +113,15 @@ module Chessclub
     # A UCI engine takes any depth the interface offers.
     def max_depth : Int32
       20
+    end
+
+    # The program and its build: an upgraded stockfish rates
+    # differently, so its cached answers do not carry over.
+    def fingerprint : String
+      binary = path.split(' ').first
+      info = File.info?(binary)
+      stamp = info ? "#{info.modification_time.to_unix}-#{info.size}" : "unknown"
+      "#{File.basename(binary)}-#{stamp}"
     end
 
     @process : Process

@@ -55,4 +55,114 @@ module Chessclub
       # The cache is a courtesy; failing to write it is not an error.
     end
   end
+
+  # The engine's verdicts, cached by everything the engine was asked:
+  # which engine and build, how deep, and which game. A review whose
+  # verdicts are cached skips the engine entirely — the analysis is
+  # deterministic, so the answers would be the same anyway.
+  module VerdictsCache
+    VERSION = 1
+
+    # JSON shapes for the records; the app's own records stay plain.
+    private record ScoreData, centipawns : Int32, mate_in : Int32? do
+      include JSON::Serializable
+
+      def self.of(score : Score) : ScoreData
+        new(score.centipawns, score.mate_in)
+      end
+
+      def to_score : Score
+        Score.new(centipawns, mate_in)
+      end
+    end
+
+    private record LineData, move : String, pv : Array(String), score : ScoreData,
+      depth : Int32 do
+      include JSON::Serializable
+
+      def self.of(line : Line) : LineData
+        new(line.move, line.pv, ScoreData.of(line.score), line.depth)
+      end
+
+      def to_line : Line
+        Line.new(move, pv, score.to_score, depth)
+      end
+    end
+
+    private record VerdictData, ply : Int32, score : ScoreData, best : String?,
+      best_san : String?, alternatives : Array(LineData) do
+      include JSON::Serializable
+
+      def self.of(verdict : Verdict) : VerdictData
+        new(verdict.ply, ScoreData.of(verdict.score),
+          verdict.best.try(&.to_s), verdict.best_san,
+          verdict.alternatives.map { |line| LineData.of(line) })
+      end
+    end
+
+    # The cache key of a judged game: the engine down to its build, the
+    # depth, and the moves.
+    def self.key(fingerprint : String, depth : Int32, game : Game) : String
+      material = "v#{VERSION}|#{fingerprint}|#{depth}|#{game.start_fen}|#{game.moves.join(" ")}"
+      Digest::SHA256.hexdigest(material)
+    end
+
+    def self.dir : String
+      File.join(AnalysisCache.dir, "verdicts")
+    end
+
+    # The verdicts of `game`, with their best moves rebuilt as the real
+    # moves of the game's positions. Nil when there is nothing usable:
+    # no file, a broken one, or one that does not cover every position
+    # of the game.
+    def self.load(key : String, game : Game) : Hash(Int32, Verdict)?
+      path = File.join(dir, "#{key}.json")
+      return unless File.file?(path)
+
+      begin
+        data = JSON.parse(File.read(path))
+        return unless data["version"]?.try(&.as_i) == VERSION
+        stored = data["verdicts"]?.try(&.as_h?) || return
+
+        items = {} of Int32 => VerdictData
+        stored.each_value do |raw|
+          item = VerdictData.from_json(raw.to_json)
+          items[item.ply] = item
+        end
+        # Full coverage or nothing: the analyst finishes only once every
+        # position from the start to the last move is rated.
+        return unless items.size == game.size + 1
+
+        verdicts = {} of Int32 => Verdict
+        position = Position.new(game.start_fen)
+        (0..game.size).each do |ply|
+          item = items[ply]? || return
+          best = item.best.try { |uci| position.from_uci(uci) }
+          verdicts[ply] = Verdict.new(item.ply, item.score.to_score, best,
+            item.best_san, item.alternatives.map(&.to_line))
+          break if ply == game.size
+
+          move = game.move_at(ply + 1) || break
+          position.play(move)
+        end
+        verdicts
+      rescue
+        # A broken entry is as good as a missing one.
+        nil
+      end
+    end
+
+    def self.save(key : String, verdicts : Hash(Int32, Verdict)) : Nil
+      Dir.mkdir_p(dir)
+      stored = verdicts.to_h do |ply, verdict|
+        {ply.to_s, VerdictData.of(verdict)}
+      end
+      File.write(File.join(dir, "#{key}.json"), {
+        version:  VERSION,
+        verdicts: stored,
+      }.to_json)
+    rescue
+      # The cache is a courtesy; failing to write it is not an error.
+    end
+  end
 end

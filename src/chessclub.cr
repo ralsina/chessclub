@@ -562,6 +562,11 @@ module Chessclub
     @shown_branch_ply : Int32 = -1
     @engine : EngineBase? = nil
     @analyst : Analyst? = nil
+    # Every verdict the window knows, from the analyst or the cache —
+    # the one hash the review reads.
+    @verdicts : Hash(Int32, Verdict) = {} of Int32 => Verdict
+    @verdicts_key : String? = nil
+    @verdicts_saved : Bool = false
     @judgements : Hash(Int32, Judgement) = {} of Int32 => Judgement
     @judged : Int32 = 0
     # Why there is no analysis, when there is none.
@@ -617,7 +622,7 @@ module Chessclub
       start_analysis(depth) if depth > 0
       if coach
         @coach_key_part = "#{coach.provider}|#{coach.base_url}|#{coach.model}"
-        @coach = Coach.new(coach) { CoachContext.of(@game, (@analyst.try(&.verdicts) || {} of Int32 => Verdict), @judgements, @game.ply, @coach_comments, @user.empty? ? nil : @user, what_if_text) }
+        @coach = Coach.new(coach) { CoachContext.of(@game, @verdicts, @judgements, @game.ply, @coach_comments, @user.empty? ? nil : @user, what_if_text) }
       else
         @coach_note = "no endpoint configured"
         @ready = true
@@ -637,11 +642,33 @@ module Chessclub
     private def start_analysis(depth : Int32) : Nil
       engine = EngineBase.build(@engine_preference)
       @engine = engine
+      key = VerdictsCache.key(engine.fingerprint, effective_depth(depth), @game)
+      @verdicts_key = key
+      @verdicts_saved = false
+
+      # The analysis is deterministic: a review judged once is judged
+      # forever, so a cached run replaces the engine wholesale.
+      if cached = VerdictsCache.load(key, @game)
+        apply_verdicts(cached)
+        engine.close
+        @engine = nil
+        return
+      end
+
       analyst = Analyst.new(@game, engine, effective_depth(depth))
       @analyst = analyst
+      # The analyst fills its own hash in; the window reads it live.
+      @verdicts = analyst.verdicts
       analyst.start
     rescue ex : Engine::Error
       @engine_note = ex.message
+    end
+
+    # Replaces the analysis wholesale, as the cache does.
+    private def apply_verdicts(verdicts : Hash(Int32, Verdict)) : Nil
+      @verdicts = verdicts
+      @judged = verdicts.size
+      @judgements = Review.of(@game, verdicts)
     end
 
     # The depth the engine will actually search: a deeper setting than
@@ -907,9 +934,19 @@ module Chessclub
       screen.request_frames if analyst.running?
       open_the_conversation if analyst.finished?
 
+      # Judged from the first move to the last: the run joins the cache
+      # for every review after this one.
+      if analyst.finished? && !@verdicts_saved && !analyst.verdicts.empty?
+        @verdicts_saved = true
+        if key = @verdicts_key
+          VerdictsCache.save(key, analyst.verdicts)
+        end
+      end
+
       return if @judged == analyst.verdicts.size
 
       @judged = analyst.verdicts.size
+      @verdicts = analyst.verdicts
       @judgements = Review.of(@game, analyst.verdicts)
     end
 
@@ -989,13 +1026,13 @@ module Chessclub
       coach.seed(SUMMARY_QUESTION, summary)
       # The comments get the fullest picture: per-ply facts and, for the
       # moves worth regretting, the line the engine wanted instead.
-      verdicts = @analyst.try(&.verdicts) || {} of Int32 => Verdict
+      verdicts = @verdicts
       coach.request_comments(CoachContext.comments(@game, @judgements, verdicts), @game.moves)
     end
 
     # What the engine made of the position on the board.
     private def verdict : Verdict?
-      @analyst.try &.verdicts[@game.ply]?
+      @verdicts[@game.ply]?
     end
 
     # Whatever board the player is on: the what-if line's game when one
@@ -1496,7 +1533,7 @@ module Chessclub
     end
 
     private def verdict_for(ply : Int32) : Verdict?
-      @analyst.try &.verdicts[ply]?
+      @verdicts[ply]?
     end
 
     private def tone_of(label : Label) : LibCui::Tone
