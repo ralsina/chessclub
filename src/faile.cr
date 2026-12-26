@@ -286,8 +286,10 @@ module Chessclub
 
     # The port's own identity: bump when the search's answers would
     # change (tables, weights, rule tweaks).
+    FINGERPRINT = "faile-builtin-v1"
+
     def fingerprint : String
-      "faile-builtin-v1"
+      FINGERPRINT
     end
 
     # The libchess position the mirror walks alongside; `active` is the

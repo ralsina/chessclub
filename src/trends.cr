@@ -2,6 +2,8 @@ require "./engine"
 require "./summary"
 require "./game"
 require "./lang"
+require "./cache"
+require "./faile"
 
 # What a batch of a player's games says about them: computed, exact and
 # instant once the engine's verdicts are in the cache. The numbers stand
@@ -86,6 +88,216 @@ module Chessclub
       openings : Array(OpeningBucket), pressure : TimePressure?,
       uncastled_losses : Int32, uncastled_of : Int32, worst : Array(Moment),
       classes : Hash(String, Int32), game_list : Array(GameStats)
+
+    # Which engine a batch would use, known before it is started.
+    record Identity, name : String, fingerprint : String, max_depth : Int32 do
+      # The engine `preference` asks for: faile, stockfish, or whichever
+      # is there. Nil when the one asked for is missing.
+      def self.of(preference : String) : Identity?
+        if preference.downcase == "faile"
+          return new("faile", FaileEngine::FINGERPRINT, FaileEngine::MAX_DEPTH)
+        end
+
+        command = begin
+          Engine.locate
+        rescue Engine::Error
+          nil
+        end
+        command = nil if command && !Process.find_executable(command.split(' ').first)
+        unless command
+          if preference.downcase == "stockfish"
+            return
+          end
+
+          return new("faile", FaileEngine::FINGERPRINT, FaileEngine::MAX_DEPTH)
+        end
+        new(File.basename(command.split(' ').first), Engine.fingerprint(command), 20)
+      end
+    end
+
+    # Where a batch stands: which game is being judged, how many were
+    # already in the cache, and how far into the game the engine is.
+    record Progress, game : Int32, games : Int32, cached : Int32, ply : Int32, plies : Int32
+
+    # Judges a player's games with the engine, cache first: every game
+    # whose verdicts are already stored costs nothing, one engine then
+    # takes the rest one after another, and each lands in the cache as
+    # it finishes. Driven from the screen with #poll.
+    class Batch
+      getter progress : Progress?
+      getter report : Report?
+      # Why there is no report, when there is none.
+      getter note : String?
+      getter identity : Identity?
+      # How many games came from the cache, and how many the engine judged.
+      property from_cache = 0
+      property analyzed = 0
+
+      @games : Array(Game?) = [] of Game?
+      @keys : Array(String?) = [] of String?
+      @verdicts : Array(Hash(Int32, Verdict)?) = [] of Hash(Int32, Verdict)?
+      @missing : Array(Int32) = [] of Int32
+      @current : Int32? = nil
+      @analyst : Analyst? = nil
+      @engine : EngineBase? = nil
+      @depth : Int32 = 0
+      @done : Bool = false
+
+      def initialize(@summaries : Array(Summary), @user : String, engine : String, depth : Int32)
+        identity = Identity.of(engine)
+        if identity.nil?
+          @note = Lang.t("No engine found: install stockfish, or set CHESSCLUB_STOCKFISH to where it is.")
+          @done = true
+          return
+        end
+
+        @identity = identity
+        @depth = depth.clamp(1, identity.max_depth)
+        load_games(identity.fingerprint)
+        if @missing.empty?
+          finish
+          return
+        end
+
+        begin
+          @engine = EngineBase.build(engine)
+        rescue error : Engine::Error
+          @note = error.message
+          @done = true
+          return
+        end
+        step
+      end
+
+      def done? : Bool
+        @done
+      end
+
+      # True while an engine is judging: the screen keeps drawing.
+      def running? : Bool
+        !@done
+      end
+
+      # The engine's name, for the screen's badge.
+      def engine_name : String?
+        @identity.try(&.name)
+      end
+
+      # Takes the analysis one step further; call it on every frame.
+      def poll : Nil
+        return if @done
+
+        analyst = @analyst || return
+        analyst.poll
+        if analyst.finished?
+          take(analyst)
+        else
+          game = @current || 0
+          @progress = Progress.new(game + 1, total, from_cache, analyst.verdicts.size, analyst.total)
+        end
+      end
+
+      # Stops judging: the report is made from what is in hand.
+      def cancel : Nil
+        return if @done
+
+        @analyst = nil
+        finish
+      end
+
+      # The verdicts of the game at `index`, for opening it on a move.
+      def verdicts_at(index : Int32) : Hash(Int32, Verdict)?
+        @verdicts[index]?
+      end
+
+      def game_at(index : Int32) : Game?
+        @games[index]?
+      end
+
+      private def total : Int32
+        @summaries.size
+      end
+
+      # Opens every game and takes its verdicts from the cache; what is
+      # missing goes to the engine.
+      private def load_games(fingerprint : String) : Nil
+        @summaries.each_with_index do |summary, index|
+          game = begin
+            Game.load(summary.pgn)
+          rescue Game::InvalidMove | Pgn::Error
+            nil
+          end
+          @games << game
+          unless game
+            @keys << nil
+            @verdicts << nil
+            next
+          end
+
+          key = VerdictsCache.key(fingerprint, @depth, game)
+          @keys << key
+          cached = VerdictsCache.load(key, game)
+          if cached
+            @from_cache += 1
+          else
+            @missing << index
+          end
+          @verdicts << cached
+        end
+        @progress = Progress.new(@from_cache, total, @from_cache, 0, 0)
+      end
+
+      # Hands the engine the next game that needs it.
+      private def step : Nil
+        engine = @engine || return finish
+
+        index = @missing.shift?
+        return finish unless index
+
+        game = @games[index] || return step
+        @current = index
+        @analyzed += 1
+        analyst = Analyst.new(game, engine, @depth)
+        @analyst = analyst
+        analyst.start
+        @progress = Progress.new(index + 1, total, from_cache, 0, analyst.total)
+      end
+
+      # A finished game lands in the cache, and the next one begins.
+      private def take(analyst : Analyst) : Nil
+        index = @current
+        @analyst = nil
+        if index
+          @verdicts[index] = analyst.verdicts
+          key = @keys[index]?
+          VerdictsCache.save(key, analyst.verdicts) if key
+        end
+        step
+      end
+
+      # Closes the engine and adds up whatever games were judged.
+      private def finish : Nil
+        @engine.try(&.close)
+        @engine = nil
+        @analyst = nil
+        @done = true
+
+        stats = [] of GameStats
+        games = [] of Game
+        @verdicts.each_with_index do |verdicts, index|
+          game = @games[index]?
+          next unless verdicts && game
+
+          stats << Stats.of(index, @summaries[index], game, verdicts, @user)
+          games << game
+        end
+        @report = ReportBuilder.of(@user, stats, games)
+        if stats.size < total
+          @note = Lang.t("%{n} of %{total} games could not be judged.", n: stats.size, total: total)
+        end
+        @progress = nil
+      end
+    end
 
     # Counts, per phase, while a game is walked through.
     private class Tally

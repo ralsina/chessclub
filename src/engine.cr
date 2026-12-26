@@ -116,12 +116,18 @@ module Chessclub
     end
 
     # The program and its build: an upgraded stockfish rates
-    # differently, so its cached answers do not carry over.
-    def fingerprint : String
-      binary = path.split(' ').first
+    # differently, so its cached answers do not carry over. Known from
+    # the command alone, so a cache can be checked before the engine
+    # is ever started.
+    def self.fingerprint(command : String = locate) : String
+      binary = command.split(' ').first
       info = File.info?(binary)
       stamp = info ? "#{info.modification_time.to_unix}-#{info.size}" : "unknown"
       "#{File.basename(binary)}-#{stamp}"
+    end
+
+    def fingerprint : String
+      Engine.fingerprint(path)
     end
 
     @process : Process

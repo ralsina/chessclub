@@ -36,6 +36,26 @@ module Chessclub
       )
     end
 
+    # Two short games, as the games list hands them over.
+    def self.batch_summaries : Array(Summary)
+      pgns = ["1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0", "1. e4 e5 2. Nf3 Nc6 *"]
+      pgns.each_with_index.map do |pgn, index|
+        Summary.new("https://example.test/#{index}", "ralsina", "Opp#{index}", "win", "loss", "blitz", true,
+          1_769_000_000_i64 + index, pgn)
+      end.to_a
+    end
+
+    # Pulls a batch along until it is done, as the screen's frames would
+    # — with a breath between frames for the engine process to answer.
+    def self.drive(batch : Trends::Batch, frames : Int32 = 20_000) : Nil
+      frames.times do
+        batch.poll
+        return if batch.done?
+
+        sleep 1.millisecond
+      end
+    end
+
     # A game with a clock on every move — four minutes and change left,
     # whatever `clock_at` says for a ply — under the given control.
     CLOCK = "0:04:3%d"
@@ -174,6 +194,44 @@ module Chessclub
       digest.should contain("Engine: stockfish depth 10.")
       digest.should contain("Time trouble: 1 errors in 1 moves")
       digest.should contain("Worst moments:")
+    end
+  end
+
+  describe "Trends::Batch" do
+    it "names the engine before starting it" do
+      Trends::Identity.of("faile").try(&.name).should eq("faile")
+      Trends::Identity.of("faile").try(&.fingerprint).should eq(FaileEngine::FINGERPRINT)
+    end
+
+    it "judges what the cache lacks with one engine, and nothing the second time" do
+      python = Process.find_executable("python3") || Process.find_executable("python")
+      pending! "needs python for the fake engine" unless python
+      sandbox = File.join(Dir.tempdir, "chessclub-trends-#{Random::Secure.hex(4)}")
+      Dir.mkdir_p(sandbox)
+      ENV["XDG_CACHE_HOME"] = sandbox
+      ENV["CHESSCLUB_STOCKFISH"] = "#{python} #{File.join(__DIR__, "fake_engine.py")}"
+
+      begin
+        batch = Trends::Batch.new(TrendFixtures.batch_summaries, "ralsina", "auto", 10)
+        batch.running?.should be_true
+        TrendFixtures.drive(batch)
+        batch.done?.should be_true
+        batch.analyzed.should eq(2)
+        batch.from_cache.should eq(0)
+        batch.report.should_not be_nil
+        batch.report.try(&.games).should eq(2)
+        batch.verdicts_at(0).try(&.size).should eq(8)
+
+        again = Trends::Batch.new(TrendFixtures.batch_summaries, "ralsina", "auto", 10)
+        again.done?.should be_true
+        again.from_cache.should eq(2)
+        again.analyzed.should eq(0)
+        again.report.try(&.games).should eq(2)
+      ensure
+        ENV["XDG_CACHE_HOME"] = nil
+        ENV["CHESSCLUB_STOCKFISH"] = nil
+        system("rm -rf #{sandbox.inspect}")
+      end
     end
   end
 end
