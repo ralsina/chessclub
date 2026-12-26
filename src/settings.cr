@@ -163,7 +163,7 @@ module Chessclub
     end
 
     private def pick_provider(screen : Cui::Frame) : Nil
-      {% for provider in ["openai", "jimmy"] %}
+      {% for provider in ["openai", "proxy", "jimmy"] %}
         if screen.button({{ provider }}, variant: @provider == {{ provider }} ? LibCui::ButtonVariant::Primary : LibCui::ButtonVariant::Ghost)
           @provider = {{ provider }}
         end

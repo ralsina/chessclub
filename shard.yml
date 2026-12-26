@@ -7,6 +7,9 @@ authors:
 targets:
   chessclub:
     main: src/chessclub_main.cr
+  # The shared-coach relay (see README): holds the key, forces the model.
+  proxy:
+    main: src/proxy_main.cr
   # Lets the lint step work (ameba ships no postinstall that would put a
   # binary in bin/).
   ameba:

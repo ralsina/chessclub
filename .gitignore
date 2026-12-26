@@ -9,3 +9,5 @@ ext/libchess/shim.o
 *.backend
 *.stamp
 /tmp/
+.proxy-api-key
+/.proxy-api-key

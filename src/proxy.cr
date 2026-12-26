@@ -1,0 +1,236 @@
+require "http/client"
+require "http/server"
+require "json"
+require "socket"
+
+module Chessclub
+  module Proxy
+    DEFAULT_UPSTREAM = "https://api.z.ai/api/coding/paas/v4"
+    DEFAULT_MODEL    = "glm-4.7-flash"
+    # Two caps on the answer: a tight one for the small talk (chat
+    # messages, the game summary) and room for the app's one long
+    # answer, every move's comments at once. A prompt longer than
+    # LONG_PROMPT_CHARS — about #{LONG_PROMPT_CHARS // 4} tokens, the
+    # whole game with the engine's verdicts — gets the long cap.
+    DEFAULT_MAX_TOKENS        =  600
+    DEFAULT_MAX_TOKENS_LONG   = 8000
+    DEFAULT_LONG_PROMPT_CHARS = 6000
+    DEFAULT_RATE_PER_MIN      =   30
+    WINDOW                    = 60.seconds
+    # How long the relay keeps asking z.ai again after an "overloaded"
+    # answer, and where its backoff starts and stops: seven quick tries
+    # in half a minute was not nearly enough.
+    RETRY_FOR       = 120.seconds
+    RETRY_PAUSE     = 2.seconds
+    RETRY_PAUSE_MAX = 10.seconds
+    MAX_TRACKED_IPS = 4096
+    # The relay is for the coach, not a free chatbot: a prompt bigger
+    # than this, or one that does not look like chess, is refused before
+    # the key is spent.
+    MAX_PROMPT_CHARS = 80_000
+    FEN              = %r{[rnbqkpRNBQKP1-8]+/[rnbqkpRNBQKP1-8]+/[rnbqkpRNBQKP1-8]+ [wb] [KQkqA-Ha-h-]+ [a-h1-8-]+}
+    MOVE             = %r{\b(?:[KQBNR][a-h1-8]?x?[a-h][1-8]|[a-h]x?[a-h][1-8](?:=[QRBN])?|[a-h][1-8]|O-O(?:-O)?)[+#]?\b}
+    CHESS_WORD       = %r{\b(chess|checkmate|stalemate|blunder|endgame|opening|bishop|knight|rook|queen|pawn|centipawns?|stockfish|passant|castl\w*|evaluat\w*)\b}i
+
+    record Config, api_key : String, upstream : String = DEFAULT_UPSTREAM,
+      model : String = DEFAULT_MODEL, max_tokens : Int32 = DEFAULT_MAX_TOKENS,
+      max_tokens_long : Int32 = DEFAULT_MAX_TOKENS_LONG,
+      long_prompt_chars : Int32 = DEFAULT_LONG_PROMPT_CHARS,
+      rate_per_min : Int32 = DEFAULT_RATE_PER_MIN,
+      retry_for : Time::Span = RETRY_FOR,
+      retry_pause : Time::Span = RETRY_PAUSE
+
+    class Limiter
+      def initialize(@limit : Int32, @window : Time::Span = WINDOW)
+        @lock = Mutex.new
+        @hits = Hash(String, Array(Time::Instant)).new
+      end
+
+      def allow?(ip : String) : Bool
+        now = Time.instant
+        @lock.synchronize do
+          prune(now)
+          times = @hits[ip] = (@hits[ip]? || [] of Time::Instant).reject { |moment| now - moment >= @window }
+          return false if times.size >= @limit
+
+          times << now
+          true
+        end
+      end
+
+      private def prune(now : Time::Instant) : Nil
+        @hits.reject! do |_, times|
+          last = times.last?
+          last.nil? || now - last >= @window
+        end
+        return unless @hits.size > MAX_TRACKED_IPS
+
+        oldest = @hits.keys.sort_by! { |ip| @hits[ip].last? || now }
+          .first(@hits.size - MAX_TRACKED_IPS)
+        oldest.each { |ip| @hits.delete(ip) }
+      end
+    end
+
+    class Handler
+      include HTTP::Handler
+
+      def initialize(@config : Config, @limiter : Limiter = Limiter.new(config.rate_per_min))
+      end
+
+      def call(context : HTTP::Server::Context) : Nil
+        request = context.request
+        return if health?(context, request) || turned_away?(context, request)
+
+        payload = read_payload(context, request)
+        return unless payload
+
+        return unless chess?(payload, context)
+
+        payload["model"] = JSON::Any.new(@config.model)
+        payload["max_tokens"] = JSON::Any.new(cap_for(payload).to_i64)
+        payload.delete("max_completion_tokens")
+        payload.delete("max_output_tokens")
+        # The model thinks before it answers, and the thinking counts
+        # against the cap: left on, a short answer comes back empty. Off
+        # goes the reasoning, by both of z.ai's switches — only the
+        # second one takes on this model — unless the client asks.
+        unless payload["thinking"]? || payload["reasoning"]?
+          payload["reasoning"] = JSON.parse(%({"effort": "none"}))
+          payload["thinking"] = JSON.parse(%({"type": "disabled"}))
+        end
+
+        started = Time.instant
+        response, retries = relay(payload)
+        STDERR.puts "chessclub-proxy: #{client_ip(request)} -> #{@config.model}: HTTP #{response.status_code} in #{(Time.instant - started).total_milliseconds.round} ms#{retries.zero? ? "" : " (#{retries} retr#{retries == 1 ? "y" : "ies"})"}"
+        context.response.status_code = response.status_code
+        context.response.content_type = response.headers["Content-Type"]? || "application/json"
+        context.response.print(response.body)
+      rescue ex : Exception
+        send_json(context, 502, {"error" => {"message" => "upstream request failed: #{ex.message}"}})
+      end
+
+      # The request's JSON object; nil once its complaint is answered.
+      private def read_payload(context : HTTP::Server::Context, request : HTTP::Request) : Hash(String, JSON::Any)?
+        parsed = JSON.parse(request.body.try(&.gets_to_end) || "")
+        raise "expected a JSON object" unless parsed.as_h?
+
+        parsed.as_h
+      rescue ex : Exception
+        send_json(context, 400, {"error" => {"message" => "invalid JSON body: #{ex.message}"}})
+        nil
+      end
+
+      # Whether a request is about chess at all — a position, moves on
+      # the board, or the game's own words — and small enough to be
+      # ours. Anything else is refused here, unanswered and unpaid.
+      private def chess?(payload : Hash, context : HTTP::Server::Context) : Bool
+        text = payload["messages"]?.try(&.to_s) || ""
+        if text.size > MAX_PROMPT_CHARS
+          send_json(context, 413, {"error" => {"message" => "prompt too large for the coach"}})
+          return false
+        end
+
+        return true if about_chess?(text)
+
+        send_json(context, 403, {"error" => {"message" => "the coach only talks chess"}})
+        false
+      end
+
+      # Chess structure (a position, two moves on the board) or two of
+      # the game's own words.
+      private def about_chess?(text : String) : Bool
+        return true if text.matches?(FEN)
+        return true if text.scan(MOVE).size >= 2
+
+        text.scan(CHESS_WORD).size >= 2
+      end
+
+      # The answer's cap: the long one for a long prompt, the tight one
+      # for everything else.
+      private def cap_for(payload : Hash) : Int32
+        size = payload["messages"]?.try(&.to_json.size) || 0
+        size > @config.long_prompt_chars ? @config.max_tokens_long : @config.max_tokens
+      end
+
+      # The health check: answered here, true when it was.
+      private def health?(context : HTTP::Server::Context, request : HTTP::Request) : Bool
+        return false unless request.method == "GET" && request.path == "/health"
+
+        send_json(context, 200, {"ok" => true, "model" => @config.model, "max_tokens" => @config.max_tokens, "max_tokens_long" => @config.max_tokens_long})
+        true
+      end
+
+      # Whether the relay answered the request itself instead of
+      # forwarding it: only POST chat/completions goes through, and only
+      # while the client address keeps under the rate.
+      private def turned_away?(context : HTTP::Server::Context, request : HTTP::Request) : Bool
+        chat = request.method == "POST" && {"/chat/completions", "/v1/chat/completions"}.includes?(request.path)
+        unless chat
+          send_json(context, 404, {"error" => {"message" => "only POST /chat/completions is supported"}})
+          return true
+        end
+
+        return false if @limiter.allow?(client_ip(request))
+
+        context.response.headers["Retry-After"] = WINDOW.total_seconds.to_i.to_s
+        send_json(context, 429, {"error" => {"message" => "rate limit reached, try again shortly"}})
+        true
+      end
+
+      # Asks z.ai, and keeps asking while it says it is overloaded (429):
+      # it turns this model away several times running and takes a later
+      # try, so the relay absorbs that instead of the app's own retries —
+      # for up to the retry budget, waiting a little longer before each
+      # try. Answers the response and how many retries it took.
+      private def relay(payload : Hash) : Tuple(HTTP::Client::Response, Int32)
+        uri = URI.parse("#{@config.upstream.rstrip('/')}/chat/completions")
+        headers = HTTP::Headers{
+          "Content-Type"  => "application/json",
+          "Authorization" => "Bearer #{@config.api_key}",
+        }
+        deadline = Time.instant + @config.retry_for
+        pause = @config.retry_pause
+        retries = 0
+        response = ask_upstream(uri, headers, payload)
+        while response.status_code == 429 && Time.instant + pause < deadline
+          retries += 1
+          sleep pause
+          pause = {pause * 1.5, RETRY_PAUSE_MAX}.min
+          response = ask_upstream(uri, headers, payload)
+        end
+        {response, retries}
+      end
+
+      # One round trip to z.ai; the body is read in full before the
+      # connection closes.
+      private def ask_upstream(uri : URI, headers : HTTP::Headers, payload : Hash) : HTTP::Client::Response
+        client = HTTP::Client.new(uri)
+        client.connect_timeout = 15.seconds
+        client.read_timeout = 300.seconds
+        begin
+          client.post(uri.request_target, headers: headers, body: payload.to_json)
+        ensure
+          client.close
+        end
+      end
+
+      private def client_ip(request : HTTP::Request) : String
+        case address = request.remote_address
+        when Socket::IPAddress then address.address
+        when Nil               then "unknown"
+        else                        address.to_s
+        end
+      end
+
+      private def send_json(context : HTTP::Server::Context, status : Int32, data : Hash) : Nil
+        context.response.status_code = status
+        context.response.content_type = "application/json"
+        context.response.print(data.to_json)
+      end
+    end
+
+    def self.server(config : Config, limiter : Limiter = Limiter.new(config.rate_per_min)) : HTTP::Server
+      HTTP::Server.new([Handler.new(config, limiter)])
+    end
+  end
+end

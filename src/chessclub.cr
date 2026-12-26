@@ -13,6 +13,7 @@ require "./engine"
 require "./faile"
 require "./fonts"
 require "./llm"
+require "./proxy"
 require "./picker"
 
 # Chessclub: a chess board with your games on it, to step through them.
@@ -50,8 +51,10 @@ module Chessclub
                     endpoint is asked and the readiness gate skips it.
       --llm-provider=<p>  Which kind of coach to ask: openai, an
                           OpenAI-compatible chat API (needs --llm-base-url
-                          and --llm-model), or jimmy, chatjimmy.ai's free
-                          unofficial chat — no key, no promises
+                          and --llm-model); proxy, a chessclub-proxy
+                          relay (--llm-base-url is its address, no key,
+                          it picks the model); or jimmy, chatjimmy.ai's
+                          free unofficial chat — no key, no promises
                           [default: openai].
       --llm-base-url=<url>  The coach's endpoint: an OpenAI-compatible
                             chat API, e.g. https://api.z.ai/api/paas/v4.
@@ -193,7 +196,8 @@ module Chessclub
   end
 
   # The coach to ask, as the options say: chatjimmy.ai's free chat when
-  # picked by name, an OpenAI-compatible endpoint otherwise.
+  # picked by name, a chessclub-proxy relay, or an OpenAI-compatible
+  # endpoint otherwise.
   private def self.coach_config_of(options : Docopt::ConfigOptions) : Coach::Config?
     coach_from((options.string?("--llm-provider") || "openai"),
       options.string?("--llm-base-url"),
@@ -209,6 +213,16 @@ module Chessclub
     if provider == "jimmy" || provider == "chatjimmy"
       return Coach::Config.new("https://chatjimmy.ai/api/chat",
         model || "llama3.1-8B", nil, provider: "jimmy")
+    end
+
+    if provider == "proxy"
+      # The relay chooses the model and holds the key: its address is
+      # all it takes. No address means there is no coach.
+      unless base_url.nil? || base_url.empty?
+        return Coach::Config.new(base_url, Proxy::DEFAULT_MODEL, nil, provider: "proxy")
+      end
+
+      return
     end
 
     if base_url && model && !base_url.empty? && !model.empty?

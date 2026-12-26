@@ -63,6 +63,28 @@ also a free option with no key at all: `--llm-provider jimmy` asks
 chatjimmy.ai's unofficial browser chat (Llama 3.1 8B) — slow, ungraded and
 it can vanish any day, but it is free.
 
+`bin/proxy` is a small relay for a coach everyone can share without a
+key of their own: it forwards `chat/completions` to z.ai with its own
+key, forces the model (`glm-4.7-flash`, so trying the app costs no
+quota from a bigger plan), caps answers (600 tokens for chat and
+the summary, 8000 for the one long per-move-comments answer; see
+`--help`), refuses requests that do not look like chess (so it is not a free chatbot), turns the model's hidden reasoning off so the cap
+goes to the visible answer, and asks z.ai again while it answers
+"overloaded". Run it where the key may live —
+
+```sh
+CHESSCLUB_PROXY_API_KEY=… bin/proxy            # 127.0.0.1:8080
+```
+
+The key also fits in `~/.config/chessclub/proxy-api-key` (keep it out
+of the repository). Then point the app at it with `llm-provider: proxy`;
+the address is the usual `llm-base-url`, and no model or key is needed:
+
+```yaml
+llm-provider: proxy
+llm-base-url: http://127.0.0.1:8080/v1
+```
+
 Settings come from the command line, then `CHESSCLUB_*` environment
 variables, then a YAML file, then the defaults; `--print-config` prints what
 it settled on. The file lives at `~/.config/chessclub/config.yml`:

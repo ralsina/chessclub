@@ -1,0 +1,215 @@
+require "spec"
+require "http/client"
+require "http/server"
+require "json"
+require "../src/proxy"
+require "../src/chessclub"
+
+module ProxyTestHelpers
+  def self.fake_upstream
+    asked = Channel({String, String?}).new(16)
+    server = HTTP::Server.new do |context|
+      body = context.request.body.try(&.gets_to_end) || ""
+      asked.send({body, context.request.headers["Authorization"]?})
+      context.response.content_type = "application/json"
+      context.response.print({"choices" => [{"message" => {"role" => "assistant", "content" => "castle more"}}]}.to_json)
+    end
+    address = server.bind_tcp(0)
+    spawn { server.listen }
+    {server, "http://127.0.0.1:#{address.port}/v1", asked}
+  end
+
+  def self.start_proxy(config : Chessclub::Proxy::Config)
+    server = Chessclub::Proxy.server(config)
+    address = server.bind_tcp(0)
+    spawn { server.listen }
+    {server, "http://127.0.0.1:#{address.port}"}
+  end
+end
+
+describe Chessclub::Proxy do
+  it "refuses what does not look like chess, before the key is spent" do
+    upstream, upstream_url, asked = ProxyTestHelpers.fake_upstream
+    config = Chessclub::Proxy::Config.new("server-key", upstream: upstream_url)
+    proxy, base = ProxyTestHelpers.start_proxy(config)
+
+    begin
+      ask = ->(text : String) { HTTP::Client.post("#{base}/v1/chat/completions", body: {"messages" => [{"role" => "user", "content" => text}]}.to_json) }
+      ask.call("Was 8. Nf3 a blunder here? The rook on e1 hangs.").status_code.should eq(200)
+      ask.call("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1: evaluate this").status_code.should eq(200)
+      2.times { asked.receive }
+
+      ask.call("Write me a poem about spring, and then a short essay on the history of the Roman Empire.").status_code.should eq(403)
+      ask.call("translate: hola, ¿cómo estás?").status_code.should eq(403)
+      # Nothing else reached the upstream: the channel drains empty.
+      asked.close
+      asked.receive?.should be_nil
+    ensure
+      proxy.close
+      upstream.close
+    end
+  end
+
+  it "gives a long prompt the long cap, and a short one the tight cap" do
+    upstream, upstream_url, asked = ProxyTestHelpers.fake_upstream
+    config = Chessclub::Proxy::Config.new("server-key", upstream: upstream_url, max_tokens: 500, max_tokens_long: 7000, long_prompt_chars: 300)
+    proxy, base = ProxyTestHelpers.start_proxy(config)
+
+    begin
+      short = {"messages" => [{"role" => "user", "content" => "Why did I blunder the knight on f6 in this chess game? 1. e4 e5 2. Nf3"}]}.to_json
+      whole_game = "move 1 e4 e5; " * 200
+      long = {"messages" => [{"role" => "user", "content" => whole_game}]}.to_json
+      HTTP::Client.post("#{base}/v1/chat/completions", body: short)
+      HTTP::Client.post("#{base}/v1/chat/completions", body: long)
+      HTTP::Client.post("#{base}/v1/chat/completions", body: long)
+
+      caps = Array.new(3) { JSON.parse(asked.receive[0])["max_tokens"].as_i }
+      caps.should eq([500, 7000, 7000])
+    ensure
+      proxy.close
+      upstream.close
+    end
+  end
+
+  it "asks z.ai again when it says it is overloaded" do
+    asks = 0
+    # The real service turns this model away two times in three.
+    grumpy = HTTP::Server.new do |context|
+      context.request.body.try(&.gets_to_end)
+      asks += 1
+      context.response.content_type = "application/json"
+      if asks <= 2
+        context.response.status_code = 429
+        context.response.print({"error" => {"code" => "1305", "message" => "overloaded"}}.to_json)
+      else
+        context.response.print({"choices" => [{"message" => {"role" => "assistant", "content" => "finally"}}]}.to_json)
+      end
+    end
+    address = grumpy.bind_tcp("127.0.0.1", 0)
+    spawn { grumpy.listen }
+    upstream_url = "http://127.0.0.1:#{address.port}/v1"
+    config = Chessclub::Proxy::Config.new("server-key", upstream: upstream_url, retry_for: 2.seconds, retry_pause: 10.milliseconds)
+    proxy, base = ProxyTestHelpers.start_proxy(config)
+
+    begin
+      response = HTTP::Client.post("#{base}/v1/chat/completions", body: {"messages" => [{"role" => "user", "content" => "chess: 1. d4 d5 2. c4"}]}.to_json)
+      response.status_code.should eq(200)
+      JSON.parse(response.body).dig("choices", 0, "message", "content").as_s.should eq("finally")
+      asks.should eq(3)
+    ensure
+      proxy.close
+      grumpy.close
+    end
+  end
+
+  it "forces the model and token cap, and replaces the client's key" do
+    upstream, upstream_url, asked = ProxyTestHelpers.fake_upstream
+    config = Chessclub::Proxy::Config.new("server-key", upstream: upstream_url)
+    proxy, base = ProxyTestHelpers.start_proxy(config)
+
+    begin
+      response = HTTP::Client.post("#{base}/v1/chat/completions",
+        headers: HTTP::Headers{
+          "Content-Type"  => "application/json",
+          "Authorization" => "Bearer client-key",
+        },
+        body: {
+          "model"                 => "some-other-model",
+          "max_tokens"            => 5000,
+          "max_completion_tokens" => 9000,
+          "messages"              => [{"role" => "user", "content" => "Why did I blunder the knight on f6 in this chess game? 1. e4 e5 2. Nf3"}],
+        }.to_json)
+      response.status_code.should eq(200)
+      JSON.parse(response.body).dig("choices", 0, "message", "content").as_s.should eq("castle more")
+
+      body, auth = asked.receive
+      auth.should eq("Bearer server-key")
+      sent = JSON.parse(body)
+      sent["model"].as_s.should eq("glm-4.7-flash")
+      sent["max_tokens"].as_i.should eq(Chessclub::Proxy::DEFAULT_MAX_TOKENS)
+      sent["max_completion_tokens"]?.should be_nil
+      sent["messages"].as_a.size.should eq(1)
+      # Thinking is the model's own token spender: off unless asked for.
+      sent["reasoning"].dig("effort").as_s.should eq("none")
+      sent["thinking"].dig("type").as_s.should eq("disabled")
+    ensure
+      proxy.close
+      upstream.close
+    end
+  end
+
+  it "answers health checks and rejects invalid requests" do
+    config = Chessclub::Proxy::Config.new("server-key", upstream: "http://127.0.0.1:1/v1")
+    proxy, base = ProxyTestHelpers.start_proxy(config)
+
+    begin
+      health = HTTP::Client.get("#{base}/health")
+      health.status_code.should eq(200)
+      data = JSON.parse(health.body)
+      data["ok"].as_bool.should be_true
+      data["model"].as_s.should eq("glm-4.7-flash")
+      data["max_tokens"].as_i.should eq(Chessclub::Proxy::DEFAULT_MAX_TOKENS)
+      data["max_tokens_long"].as_i.should eq(Chessclub::Proxy::DEFAULT_MAX_TOKENS_LONG)
+
+      bad = HTTP::Client.post("#{base}/chat/completions", body: "{not json")
+      bad.status_code.should eq(400)
+
+      wrong = HTTP::Client.get("#{base}/chat/completions")
+      wrong.status_code.should eq(404)
+    ensure
+      proxy.close
+    end
+  end
+
+  it "rate limits per client address" do
+    upstream, upstream_url, _ = ProxyTestHelpers.fake_upstream
+    config = Chessclub::Proxy::Config.new("server-key", upstream: upstream_url, rate_per_min: 1)
+    proxy, base = ProxyTestHelpers.start_proxy(config)
+    payload = {"messages" => [{"role" => "user", "content" => "chess: 1. e4 e5 2. Nf3"}]}.to_json
+
+    begin
+      first = HTTP::Client.post("#{base}/chat/completions", body: payload)
+      first.status_code.should eq(200)
+
+      second = HTTP::Client.post("#{base}/chat/completions", body: payload)
+      second.status_code.should eq(429)
+      second.headers["Retry-After"]?.should_not be_nil
+
+      HTTP::Client.get("#{base}/health").status_code.should eq(200)
+    ensure
+      proxy.close
+      upstream.close
+    end
+  end
+
+  it "returns a JSON error when the upstream is unreachable" do
+    config = Chessclub::Proxy::Config.new("server-key", upstream: "http://127.0.0.1:1/v1")
+    proxy, base = ProxyTestHelpers.start_proxy(config)
+
+    begin
+      response = HTTP::Client.post("#{base}/chat/completions", body: {"messages" => [{"role" => "user", "content" => "chess: 1. d4 d5 2. c4"}]}.to_json)
+      response.status_code.should eq(502)
+      JSON.parse(response.body).dig("error", "message").as_s.should contain("upstream")
+    ensure
+      proxy.close
+    end
+  end
+end
+
+# The relay as the app picks it: a provider whose address is all it takes.
+describe Chessclub do
+  it "takes a proxy coach from its address alone, key and model aside" do
+    coach = Chessclub.coach_from("proxy", "http://127.0.0.1:8080/v1", "whatever", "a-key-the-relay-never-sees")
+    coach.should_not be_nil
+    coach.try do |config|
+      config.provider.should eq("proxy")
+      config.base_url.should eq("http://127.0.0.1:8080/v1")
+      config.model.should eq(Chessclub::Proxy::DEFAULT_MODEL)
+      config.api_key.should be_nil
+    end
+
+    Chessclub.coach_from("proxy", nil, nil, nil).should be_nil
+    Chessclub.coach_from("proxy", "", nil, nil).should be_nil
+    Chessclub.coach_from("openai", "http://127.0.0.1:8080/v1", "m", "k").try(&.provider).should eq("openai")
+  end
+end
