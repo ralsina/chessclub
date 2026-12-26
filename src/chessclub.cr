@@ -20,6 +20,7 @@ require "./preheat"
 require "./practice"
 require "./puzzles"
 require "./picker"
+require "./eval_graph"
 
 # Chessclub: a chess board with your games on it, to step through them.
 module Chessclub
@@ -144,7 +145,7 @@ module Chessclub
         cell_w = ((game_w - 52) / 2).to_i.clamp(108, 150)
         san_w = cell_w >= 132 ? 64 : 54
         Layout.new(board, game_w, chat_w, cell_w, san_w,
-          (content_h - 240).clamp(140, 620), (content_h - 178).clamp(100, 2000), false)
+          (content_h - 240 - EvalGraph::ROOM).clamp(140, 620), (content_h - 178).clamp(100, 2000), false)
       elsif vw >= 576
         # Board and game on top, the coach in a compact strip below with
         # what is left of the window. The game column keeps its chrome
@@ -777,6 +778,8 @@ module Chessclub
     # scroll; the follow keeps asking until it sticks.
     @scroll_retry : Int32 = 0
     @flight : Flight? = nil
+    # The evaluation picture under the moves, on a wide window.
+    @graph = EvalGraph.new
     # The hint arrows' texture cache outlives the per-frame Board.
     @arrow_cache = Hash(Tuple(Square, Square, Int32), LibCui::Texture).new
     # The opening, when the headers are silent and the explorer knows.
@@ -1152,9 +1155,30 @@ module Chessclub
         screen.card(pad_x: 10, pad_y: 8) do
           draw_moves(screen)
         end
+        draw_graph(screen) unless @layout.narrow
         draw_navigation(screen)
         if text = @game.outcome
           screen.text(Lang.outcome(text), color: screen.token_color(LibCui::Token::TextSecondary)) unless @layout.narrow
+        end
+      end
+    end
+
+    # The evaluation as a picture: a bar per move, a dot on the moves
+    # that turned the game, and a click lands on its move.
+    private def draw_graph(screen : Cui::Frame) : Nil
+      return if @verdicts.empty?
+
+      @graph.show(@verdicts, EvalGraph.turning_points(@judgements))
+      @graph.current = @game.ply
+      screen.text(Lang.t("Evaluation — White above, Black below; a dot marks a turning point"),
+        size: 12, nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
+      screen.card(pad: 8) do
+        width = @layout.game_w - 20
+        if ply = @graph.draw(screen, width, screen.token_color(LibCui::Token::Foreground),
+             screen.token_color(LibCui::Token::Accent))
+          # Off any what-if line: the picture is the game's own.
+          end_what_if
+          @game.goto(ply)
         end
       end
     end

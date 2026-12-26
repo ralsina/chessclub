@@ -37,6 +37,11 @@ one window. The layout follows the window, from wide to tall-and-narrow:
 - **The numbers around the board** — an evaluation bar, the engine's better
   move drawn as an arrow, captured material under the board, and for timed
   games the clock left after every move with a bar that drains with it.
+- **The evaluation picture** — under the move list, one bar per move:
+  rising while White is better, sinking while Black is. A dot marks the
+  moves that turned the game, and a click anywhere on the picture jumps
+  to that move. It fills in as the engine judges, and is there at once
+  for a game already cached.
 - **A coach that explains instead of invents** — it is handed the engine's
   top moves *and the lines it expects after them*, what each move captured,
   checks and mates, and the verdict on the move you are looking at; it is
