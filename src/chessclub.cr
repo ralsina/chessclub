@@ -17,6 +17,7 @@ require "./proxy"
 require "./coach_panel"
 require "./trends_screen"
 require "./preheat"
+require "./practice"
 require "./picker"
 
 # Chessclub: a chess board with your games on it, to step through them.
@@ -468,6 +469,8 @@ module Chessclub
     # The quiet cache warmer: the latest games' verdicts, judged while
     # the games list is on screen and nothing else needs the engine.
     @preheat : Trends::Batch? = nil
+    # A game of their own against the engine.
+    @practice : PracticeScreen? = nil
 
     def initialize(@user : String, @pieces : PieceSet, @depth : Int32, @coach : Coach::Config?,
                    @source : String = "chesscom", @pieces_name : String = PieceSet::BUNDLED,
@@ -499,6 +502,8 @@ module Chessclub
           @review = Window.new(Game.load(summary.pgn), @pieces, @depth, @coach, backable: true, user: @user,
             engine: @engine_preference, ply: ply)
         end
+      elsif practice = @practice
+        drive_practice(screen, practice)
       elsif picker = @picker
         drive_picker(screen, picker)
       end
@@ -509,6 +514,18 @@ module Chessclub
       screen.request_frames if @preheat.try(&.running?)
     end
 
+    # The practice game's share of the frame: leaving it, or handing the
+    # finished game to the ordinary review.
+    private def drive_practice(screen : Cui::Frame, practice : PracticeScreen) : Nil
+      if practice.frame(screen) == :back
+        practice.close
+        @practice = nil
+      elsif pgn = practice.take_review_pgn
+        @review = Window.new(Game.load(pgn), @pieces, @depth, @coach, backable: true, user: @user,
+          engine: @engine_preference)
+      end
+    end
+
     # The games list's share of the frame: a picked game, the trends, the
     # settings, and the quiet cache warmer underneath it all.
     private def drive_picker(screen : Cui::Frame, picker : Picker) : Nil
@@ -517,6 +534,8 @@ module Chessclub
           engine: @engine_preference)
       elsif picker.trends_requested?
         @trends = TrendsScreen.new(picker.games, @user, @pieces, @depth, @coach, @engine_preference)
+      elsif picker.practice_requested?
+        @practice = PracticeScreen.new(@pieces, @depth, @engine_preference, @user.presence || "you")
       elsif picker.settings_requested?
         open_settings
       end
@@ -530,6 +549,8 @@ module Chessclub
       @trends = nil
       @preheat.try(&.cancel)
       @preheat = nil
+      @practice.try(&.close)
+      @practice = nil
     end
 
     # The quiet cache warmer, driven only while the games list is on
@@ -604,6 +625,8 @@ module Chessclub
       if list_moved
         @preheat.try(&.cancel)
         @preheat = nil
+        @practice.try(&.close)
+        @practice = nil
         @trends.try(&.close)
         @trends = nil
         @picker = Picker.new(@user, @source)

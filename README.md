@@ -44,6 +44,12 @@ one window. The layout follows the window, from wide to tall-and-narrow:
   it wants is not there. Step through the moves for its remarks, or ask it
   anything in the chat.
 
+- **Practice games** — the **Practice** button on the games list starts
+  a game against the engine: pick your colour and the strength (easy,
+  club, or full depth), move by clicking, undo a pair, resign, and
+  watch the strength bar if you want it. When the game ends, the same
+  coach review — with all its grading and comments — takes it from
+  there.
 - **Trends over your last games** — the **Trends** button on the games
   list judges your last 5, 10 or 20 games (all classes or one) with the
   same engine and cache as a single review, and shows what they add up

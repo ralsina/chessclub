@@ -24,6 +24,8 @@ module Chessclub
     @settings_requested : Bool = false
     # The Trends button was clicked this frame.
     @trends_requested : Bool = false
+    # The Practice button was clicked this frame.
+    @practice_requested : Bool = false
 
     def initialize(@user : String, @source : String = "chesscom")
       @worker = Fiber::ExecutionContext::Parallel.new("picker", 1)
@@ -44,6 +46,12 @@ module Chessclub
     def trends_requested? : Bool
       asked = @trends_requested
       @trends_requested = false
+      asked
+    end
+
+    def practice_requested? : Bool
+      asked = @practice_requested
+      @practice_requested = false
       asked
     end
 
@@ -130,6 +138,7 @@ module Chessclub
         screen.heading(Lang.t("Latest games"), 3)
         screen.spacer
         @trends_requested = true if games_shown? && screen.button(Lang.t("Trends"))
+        @practice_requested = true if screen.button(Lang.t("Practice"))
         @import_open = true if screen.button(Lang.t("Import…"))
         fetch if @failed && screen.button(Lang.t("Try again"))
       end

@@ -1,0 +1,129 @@
+require "spec"
+require "../src/chessclub"
+
+module Chessclub
+  # The fake engine, standing in for Stockfish: from the positions the
+  # Scholar's Mate goes through, its best lines are the game's own
+  # moves. The helpers the practice specs drive the screen through.
+  module PracticeFixtures
+    def self.engine_stub : String
+      python = Process.find_executable("python3") || Process.find_executable("python")
+      "#{python} #{File.join(__DIR__, "fake_engine.py")}"
+    end
+
+    def self.screen : PracticeScreen
+      PracticeScreen.new(PieceSet.open(PieceSet::BUNDLED), 10, "auto", "ralsina")
+    end
+
+    def self.drive(sut : PracticeScreen) : Nil
+      500.times do
+        sut.take_engine_turn
+        break unless sut.thinking?
+
+        sleep 1.millisecond
+      end
+      sut.thinking?.should be_false
+    end
+
+    def self.click(sut : PracticeScreen, from : String, to : String) : Nil
+      sut.click(Square.parse(from))
+      sut.click(Square.parse(to))
+    end
+  end
+
+  describe PracticeScreen do
+    it "plays a clicked move and the engine answers" do
+      ENV["CHESSCLUB_STOCKFISH"] = PracticeFixtures.engine_stub
+
+      begin
+        sut = PracticeFixtures.screen
+        PracticeFixtures.click(sut, "e2", "e4")
+        sut.game.moves.first?.should eq("e4")
+        PracticeFixtures.drive(sut)
+        # The fake engine's best from the position after 1. e4.
+        sut.game.moves.should eq(["e4", "e5"])
+        sut.game.ply.should eq(2)
+      ensure
+        ENV["CHESSCLUB_STOCKFISH"] = nil
+      end
+    end
+
+    it "plays an Italian trio and hands the PGN back" do
+      ENV["CHESSCLUB_STOCKFISH"] = PracticeFixtures.engine_stub
+
+      begin
+        sut = PracticeFixtures.screen
+        PracticeFixtures.click(sut, "e2", "e4")
+        PracticeFixtures.drive(sut)
+        PracticeFixtures.click(sut, "d1", "h5")
+        PracticeFixtures.drive(sut)
+        PracticeFixtures.click(sut, "f1", "c4")
+        PracticeFixtures.drive(sut)
+        # The fake engine chose 3...g6; whatever it chose, the game is
+        # the player's and the PGN carries it whole.
+        sut.game.moves.size.should eq(6)
+
+        pgn = sut.to_pgn
+        pgn.should contain("[White \"ralsina\"]")
+        pgn.should contain("g6 *")
+        back = Game.load(pgn)
+        back.moves.should eq(sut.game.moves)
+      ensure
+        ENV["CHESSCLUB_STOCKFISH"] = nil
+      end
+    end
+
+    it "undoes the engine's answer and the player's move" do
+      ENV["CHESSCLUB_STOCKFISH"] = PracticeFixtures.engine_stub
+
+      begin
+        sut = PracticeFixtures.screen
+        PracticeFixtures.click(sut, "e2", "e4")
+        PracticeFixtures.drive(sut)
+        sut.game.ply.should eq(2)
+
+        sut.undo
+        # The cursor went home: the next move truncates, not appends.
+        sut.game.ply.should eq(0)
+        PracticeFixtures.click(sut, "e2", "e4")
+        PracticeFixtures.drive(sut)
+        sut.game.ply.should eq(2)
+        sut.game.moves.should eq(["e4", "e5"])
+      ensure
+        ENV["CHESSCLUB_STOCKFISH"] = nil
+      end
+    end
+
+    it "records a resignation in the headers and the PGN" do
+      ENV["CHESSCLUB_STOCKFISH"] = PracticeFixtures.engine_stub
+
+      begin
+        sut = PracticeFixtures.screen
+        PracticeFixtures.click(sut, "e2", "e4")
+        PracticeFixtures.drive(sut)
+        sut.resign
+
+        sut.to_pgn.should contain("[Termination \"ralsina resigned\"]")
+        sut.to_pgn.should contain("[Result \"0-1\"]")
+        Game.load(sut.to_pgn).outcome.should eq("ralsina resigned")
+      ensure
+        ENV["CHESSCLUB_STOCKFISH"] = nil
+      end
+    end
+
+    it "opens for Black with the engine to move" do
+      ENV["CHESSCLUB_STOCKFISH"] = PracticeFixtures.engine_stub
+
+      begin
+        sut = PracticeFixtures.screen
+        sut.play_as(Side::Black)
+        PracticeFixtures.drive(sut)
+        # The engine opened the game; it is the player's turn now.
+        sut.game.moves.size.should eq(1)
+        sut.game.position.side_to_move.should eq(Side::Black)
+      ensure
+        ENV["CHESSCLUB_STOCKFISH"] = nil
+      end
+    end
+  end
+end
