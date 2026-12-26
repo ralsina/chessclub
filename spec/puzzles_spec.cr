@@ -76,6 +76,67 @@ module Chessclub
     end
   end
 
+  describe "puzzles judged by another engine" do
+    it "finds verdicts cached under an engine the app is not running" do
+      sandbox = File.join(Dir.tempdir, "chessclub-puzzles-#{Random::Secure.hex(4)}")
+      Dir.mkdir_p(sandbox)
+      ENV["XDG_CACHE_HOME"] = sandbox
+      game = PuzzleFixtures.game
+
+      begin
+        # Judged by the built-in faile; the app now asks for Stockfish.
+        verdicts = PuzzleFixtures.verdicts({4 => 300})
+        game.goto(3)
+        best = game.position.move(Square.parse("a7"), Square.parse("a6")).should_not be_nil
+        verdicts[3] = Verdict.new(3, verdicts[3].score, best, "a6", [] of Line)
+        VerdictsCache.save(VerdictsCache.key(FaileEngine::FINGERPRINT, 10, game), verdicts)
+        Puzzles.fingerprints_known("stockfish").should contain(FaileEngine::FINGERPRINT)
+
+        puzzles = Puzzles.of([PuzzleFixtures.summary(0, "Ana", false)], PuzzleFixtures::PLAYER, "stockfish", 10)
+        puzzles.size.should eq(1)
+      ensure
+        ENV["XDG_CACHE_HOME"] = nil
+        system("rm -rf #{sandbox.inspect}")
+      end
+    end
+  end
+
+  describe "an empty puzzle screen" do
+    it "looks again, and finds the puzzles once the cache has them" do
+      sandbox = File.join(Dir.tempdir, "chessclub-puzzles-#{Random::Secure.hex(4)}")
+      Dir.mkdir_p(sandbox)
+      ENV["XDG_CACHE_HOME"] = sandbox
+      summaries = [PuzzleFixtures.summary(0, "Ana", false)]
+
+      begin
+        # Opened while nothing is judged: empty, and saying so with the
+        # number of games it looked through.
+        sut = PuzzlesScreen.new(summaries, PieceSet.open(PieceSet::BUNDLED), 10, "faile", "ralsina", nil)
+        sut.puzzles_count.should eq(0)
+
+        # The warm-up finishes the game.
+        game = PuzzleFixtures.game
+        verdicts = PuzzleFixtures.verdicts({4 => 300})
+        game.goto(3)
+        best = game.position.move(Square.parse("a7"), Square.parse("a6")).should_not be_nil
+        verdicts[3] = Verdict.new(3, verdicts[3].score, best, "a6", [] of Line)
+        fingerprint = Trends::Identity.of("faile").try(&.fingerprint).should_not be_nil
+        VerdictsCache.save(VerdictsCache.key(fingerprint, 10, game), verdicts)
+
+        # Too soon: nothing done yet. Once the interval has passed, the
+        # puzzles are there without the screen being reopened.
+        sut.look_again
+        sut.puzzles_count.should eq(0)
+        sut.fast_forward
+        sut.look_again
+        sut.puzzles_count.should eq(1)
+      ensure
+        ENV["XDG_CACHE_HOME"] = nil
+        system("rm -rf #{sandbox.inspect}")
+      end
+    end
+  end
+
   describe "the solve margin" do
     it "accepts a decent attempt and rejects a worse one" do
       expected = 0.4

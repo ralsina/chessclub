@@ -20,17 +20,36 @@ module Chessclub
       verdicts : Hash(Int32, Verdict), judgements : Hash(Int32, Judgement),
       opponent : String, played_at : String, side : Side
 
+    # The engines whose verdicts may be in the cache: the one asked
+    # for, then the built-in faile and Stockfish when it can be found.
+    # No engine is started to know them.
+    def self.fingerprints_known(engine_preference : String) : Array(String)
+      wanted = Trends::Identity.of(engine_preference).try(&.fingerprint)
+      stockfish = Trends::Identity.of("stockfish").try(&.fingerprint)
+      ([wanted, FaileEngine::FINGERPRINT, stockfish].compact).uniq
+    end
+
     # The puzzles in the given games: every own-move blunder or mistake
     # whose verdicts are cached, worst first. Games without cached
     # verdicts cost nothing and are skipped silently.
     def self.of(summaries : Array(Summary), user : String, engine_preference : String,
                 depth : Int32) : Array(Puzzle)
-      fingerprint = Trends::Identity.of(engine_preference).try(&.fingerprint) || return [] of Puzzle
+      fingerprints = fingerprints_known(engine_preference)
+      return [] of Puzzle if fingerprints.empty?
 
       puzzles = [] of Puzzle
       summaries.each do |summary|
         game = Game.load(summary.pgn)
-        verdicts = VerdictsCache.load(VerdictsCache.key(fingerprint, depth, game), game) || next
+        # The engine on duty first, then the others: a puzzle is the
+        # position and the move an engine preferred, as good whoever
+        # judged the game — a cache warmed with one engine must not
+        # come to nothing because the app is running another.
+        verdicts = nil
+        fingerprints.each do |fingerprint|
+          verdicts = VerdictsCache.load(VerdictsCache.key(fingerprint, depth, game), game)
+          break if verdicts
+        end
+        verdicts || next
         side = summary.side_of(user) == :white ? Side::White : Side::Black
         white_first = game.white_moves_first?
         judgements = Review.of(game, verdicts)
@@ -85,7 +104,14 @@ module Chessclub
     @mark : PieceMark
     @last_note : String? = nil
 
-    def initialize(summaries : Array(Summary), @pieces : PieceSet, @depth : Int32,
+    # While there is nothing to solve, the cache is looked at again this
+    # often: the background warm-up may still be judging the games.
+    RECHECK = 2.seconds
+
+    @summaries : Array(Summary)
+    @checked_at : Time::Instant = Time.instant
+
+    def initialize(@summaries : Array(Summary), @pieces : PieceSet, @depth : Int32,
                    @engine_preference : String, @user : String, @coach_config : Coach::Config?)
       @mark = PieceMark.new(pieces, Piece.from_fen('N'))
       @puzzles = Puzzles.of(summaries, @user, @engine_preference, @depth)
@@ -115,6 +141,10 @@ module Chessclub
     def frame(screen : Cui::Frame) : Symbol
       Fonts.install_once(screen)
       drive_attempt(screen)
+      # Nothing found yet: keep looking, and keep the frames coming that
+      # would do the looking.
+      screen.request_frames if @puzzles.empty?
+      recheck
       # A hint's mark and the coach's answer both need frames the idle
       # screen would never ask for.
       screen.request_frames if @thinking || @flight || (!solved? && @hint_stage >= 1) ||
@@ -134,6 +164,35 @@ module Chessclub
       @panel.draw_copy_dialog(screen)
 
       back || screen.key_pressed?(LibCui::Key::Escape) ? :back : :stay
+    end
+
+    # The games' verdicts may have arrived since the screen opened — the
+    # warm-up judges in the background — so an empty screen looks again.
+    private def recheck : Nil
+      return unless @puzzles.empty?
+      return if (Time.instant - @checked_at) < RECHECK
+
+      @checked_at = Time.instant
+      found = Puzzles.of(@summaries, @user, @engine_preference, @depth)
+      return if found.empty?
+
+      @puzzles = found
+      @solved = Array.new(found.size, false)
+      @index = 0
+      @puzzle_game = fresh_game
+    end
+
+    # For the spec: how many puzzles there are, and the next look made due.
+    def puzzles_count : Int32
+      @puzzles.size
+    end
+
+    def look_again : Nil
+      recheck
+    end
+
+    def fast_forward : Nil
+      @checked_at = Time.instant - RECHECK
     end
 
     def close : Nil
@@ -326,7 +385,8 @@ module Chessclub
 
     private def draw_status(screen : Cui::Frame) : Nil
       if @puzzles.empty?
-        screen.text(Lang.t("No cached puzzles — review a game first."), font: LibCui::Font::Mono)
+        screen.text(Lang.t("No puzzles yet in your last %{n} games. They come from games the engine has judged: review one, or let the background warm-up finish.",
+          n: @summaries.size))
         return
       end
       if puzzle = @puzzles[@index]?
