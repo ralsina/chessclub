@@ -101,8 +101,10 @@ module Chessclub
   CHAT_HEIGHT       = 460
   # How far down a scroll area a move the list jumps to is put, in points,
   # and how tall one of its rows is.
-  MOVE_IN_VIEW    = 180
-  MOVE_ROW_HEIGHT =  36
+  MOVE_IN_VIEW = 180
+  # Frames the scoresheet's follow keeps asking after a jump.
+  SCROLL_TRIES    = 20
+  MOVE_ROW_HEIGHT = 36
   # A timed row also carries the clock text and its draining bar under
   # the move: a 36pt button, a line of text, the 5pt bar and their gaps.
   TIMED_MOVE_ROW_HEIGHT = 64
@@ -725,6 +727,10 @@ module Chessclub
   class Window
     @selected : Square? = nil
     @shown_ply : Int32 = -1
+    # A jump — a moment clicked in the trends view — lands on the first
+    # frame, before the scoresheet's scroll exists to receive the
+    # scroll; the follow keeps asking until it sticks.
+    @scroll_retry : Int32 = 0
     @flight : Flight? = nil
     # The hint arrows' texture cache outlives the per-frame Board.
     @arrow_cache = Hash(Tuple(Square, Square, Int32), LibCui::Texture).new
@@ -864,6 +870,17 @@ module Chessclub
       @engine.try(&.name) || @engine_name || "stockfish"
     end
 
+    # Where the scoresheet's scroll puts a move in view. Timed rows are
+    # taller, and the rows are butted together with no gap, so the pitch
+    # is just the row height. The move lands a screenful down, but in a
+    # short list that would push it below the fold, so it is never
+    # scrolled past the bottom of view.
+    private def moves_offset_for(ply : Int32) : Float64
+      pitch = @game.clocks.present? ? TIMED_MOVE_ROW_HEIGHT : MOVE_ROW_HEIGHT
+      top = ((ply // 2) * pitch).to_f32
+      {top - MOVE_IN_VIEW, top + pitch - @layout.moves_h, 0.0}.max.to_f64
+    end
+
     def frame(screen : Cui::Frame) : Symbol
       Fonts.install_once(screen)
       viewport = screen.viewport_size
@@ -883,18 +900,12 @@ module Chessclub
       # the list is scrolled so that move is in view.
       if @shown_ply != @game.ply
         glide(@game, @shown_ply, @game.ply)
-        row = @game.ply // 2
-        if @shown_ply >= 0
-          # Timed rows are taller, and the rows are butted together with
-          # no gap, so the pitch is just the row height. The move lands a
-          # screenful down, but in a short list that would push it below
-          # the fold, so it is never scrolled past the bottom of view.
-          pitch = @game.clocks.present? ? TIMED_MOVE_ROW_HEIGHT : MOVE_ROW_HEIGHT
-          top = (row * pitch).to_f32
-          offset = {top - MOVE_IN_VIEW, top + pitch - @layout.moves_h, 0.0}.max
-          screen.scroll_to("moves", offset)
-        end
+        @scroll_retry = @shown_ply < 0 ? SCROLL_TRIES : 1
         @shown_ply = @game.ply
+      end
+      if (left = @scroll_retry) > 0
+        @scroll_retry = left - 1
+        screen.scroll_to("moves", moves_offset_for(@game.ply))
       end
 
       # The what-if line follows its own ply the same way: its move
