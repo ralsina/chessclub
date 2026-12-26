@@ -41,6 +41,9 @@ module Chessclub
     property input_hint : String = Lang.t("Ask about this move…")
     # Why there is no coach, when there is none.
     property coach_off_note : String?
+    # Set while the conversation must wait (the trends batch is still
+    # judging): the placeholder explains, and the input is disabled.
+    property locked : String? = nil
 
     # The column's width, for the message list inside it.
     @width : Int32 = 0
@@ -234,6 +237,11 @@ module Chessclub
               screen.text("thinking…", nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
             end
             screen.spacer
+          elsif text = locked
+            screen.spacer
+            screen.icon(Cui::CUI_ICON_CLOCK, 26)
+            screen.text(text, color: screen.token_color(LibCui::Token::TextSecondary))
+            screen.spacer
           else
             screen.spacer
             screen.icon(Cui::CUI_ICON_MESSAGE_SQUARE, 26)
@@ -258,9 +266,9 @@ module Chessclub
       coach = @coach
       if coach
         screen.row(gap: 6) do
-          result = screen.text_input("chat-input", @chat_buffer, input_hint, grow: true)
-          clicked = screen.icon_button(Cui::CUI_ICON_SEND, "Send")
-          if (result.submitted? || clicked) && !coach.thinking?
+          result = screen.text_input("chat-input", @chat_buffer, input_hint, disabled: !locked.nil?, grow: true)
+          clicked = screen.icon_button(Cui::CUI_ICON_SEND, "Send", disabled: !locked.nil?)
+          if (result.submitted? || clicked) && !coach.thinking? && locked.nil?
             length = @chat_buffer.index(0_u8) || @chat_buffer.size
             coach.ask(String.new(@chat_buffer[0, length]))
             @chat_buffer.fill(0_u8)

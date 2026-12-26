@@ -11,6 +11,8 @@ module Chessclub
 
     # The stacked band: the chat's share of the window, before its bounds.
     STACKED_CHAT_SHARE = 0.38
+    # What the coach panel says while the batch is still judging.
+    LOCKED_TEXT = "Judging your %{n} games first — this can take a few minutes. The coach reads the numbers when they are all in."
     # What the coach column spends on its face, its input and its padding,
     # above and below the messages.
     PANEL_CHROME = 126
@@ -128,21 +130,30 @@ module Chessclub
       # A new batch is a new conversation.
       @coach = coach ? Coach.new(coach, Coach::TRENDS_SYSTEM) { @digest || "" } : nil
       @panel.coach = @coach
+      # Until the numbers are in the coach has nothing to work with: the
+      # panel says so and takes no questions.
+      batch = @batch
+      @panel.locked = coach && batch && batch.running? ? Lang.t(LOCKED_TEXT, n: @selected.size) : nil
     end
 
     # Takes the batch and the coach one step further, and asks the coach
     # for its reading once the numbers are in.
-    private def drive(screen : Cui::Frame) : Nil
-      batch = @batch
-      if batch
-        batch.poll
-        screen.request_frames if batch.running?
-        if batch.done? && @report.nil?
-          @report = batch.report
-          @note = batch.note
-          open_the_conversation(batch)
-        end
+    # The batch's share of the frame: poll it, keep the coach panel
+    # locked while it runs, and open the conversation when it is done.
+    private def drive_batch(screen : Cui::Frame) : Nil
+      batch = @batch || return
+      batch.poll
+      screen.request_frames if batch.running?
+      @panel.locked = nil if batch.done?
+      if batch.done? && @report.nil?
+        @report = batch.report
+        @note = batch.note
+        open_the_conversation(batch)
       end
+    end
+
+    private def drive(screen : Cui::Frame) : Nil
+      drive_batch(screen)
 
       coach = @coach
       return unless coach
