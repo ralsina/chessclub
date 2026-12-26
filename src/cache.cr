@@ -9,7 +9,10 @@ module Chessclub
   # summary and the per-move comments come back instantly, the engine
   # still runs live because it answers to the depth menu.
   module AnalysisCache
-    VERSION = 3
+    # Bumped when the keys change: v4 added the player, because the
+    # same game coached for ralsina and for a spectator reads
+    # differently, and an anonymous answer must not shadow theirs.
+    VERSION = 4
 
     record Cached, summary : String, comments : Hash(Int32, String)
 
@@ -19,11 +22,11 @@ module Chessclub
     end
 
     # The cache key of a review: everything the answers were made from.
-    # A different model, endpoint, interface language, game, starting
-    # position or depth is a different review.
+    # A different model, endpoint, interface language, player, game,
+    # starting position or depth is a different review.
     def self.key(model : String, base_url : String, game : Game, depth : Int32,
-                 lang : String = "en") : String
-      material = "v#{VERSION}|#{model}|#{base_url}|#{lang}|#{game.start_fen}|#{game.moves.join(" ")}|#{depth}"
+                 lang : String = "en", user : String = "") : String
+      material = "v#{VERSION}|#{model}|#{base_url}|#{lang}|#{user}|#{game.start_fen}|#{game.moves.join(" ")}|#{depth}"
       Digest::SHA256.hexdigest(material)
     end
 
@@ -117,17 +120,19 @@ module Chessclub
     # made from: the model, the language, the engine and depth, and the
     # verdict-cache key of every game in the batch.
     module TrendsCache
-      # Bumped when the digest or the coach's instructions change: the
-      # narrative cached under the old ones would be replayed otherwise.
-      VERSION = 2
+      # Bumped when the digest, the coach's instructions or the key
+      # change: the narrative cached under the old ones would be
+      # replayed otherwise. v3 added the player — the narrative speaks
+      # to them.
+      VERSION = 3
 
       def self.dir : String
         File.join(AnalysisCache.dir, "trends")
       end
 
       def self.key(model : String, base_url : String, lang : String, fingerprint : String,
-                   depth : Int32, game_keys : Array(String)) : String
-        material = "v#{VERSION}|#{model}|#{base_url}|#{lang}|#{fingerprint}|#{depth}"
+                   depth : Int32, game_keys : Array(String), user : String = "") : String
+        material = "v#{VERSION}|#{model}|#{base_url}|#{lang}|#{user}|#{fingerprint}|#{depth}"
         Digest::SHA256.hexdigest(material + game_keys.sort.map { |game_key| "|#{game_key}" }.join)
       end
 

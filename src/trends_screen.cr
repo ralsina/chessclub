@@ -183,7 +183,7 @@ module Chessclub
 
       @digest = Trends::Digest.of(report, identity.name, batch.depth)
       key = VerdictsCache::TrendsCache.key(coach.config.model, coach.config.base_url || "", Lang.code,
-        identity.fingerprint, batch.depth, batch.cache_keys)
+        identity.fingerprint, batch.depth, batch.cache_keys, @user)
       @narrative_key = key
       if cached = VerdictsCache::TrendsCache.load(key)
         @narrative = cached

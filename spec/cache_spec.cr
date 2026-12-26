@@ -94,6 +94,17 @@ module Chessclub
       end
     end
 
+    it "keys a review per player: an anonymous answer never shadows theirs" do
+      game = Game.load("1. e4 e5 2. Nf3 Nc6 3. Bb5 *")
+      mine = AnalysisCache.key("m", "u", game, 10, "en", "ralsina")
+      theirs = AnalysisCache.key("m", "u", game, 10, "en", "NickPrestige")
+      anon = AnalysisCache.key("m", "u", game, 10, "en", "")
+      [mine, theirs, anon].uniq.size.should eq(3)
+      # The player's name is compared as written: the version bump keeps
+      # old, anonymous keys from matching new ones.
+      AnalysisCache.key("m", "u", game, 10, "en", "ralsina").should eq(mine)
+    end
+
     it "reads nothing from a broken entry" do
       key = "broken-#{Random.new.hex(8)}"
       begin

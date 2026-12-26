@@ -1199,7 +1199,7 @@ module Chessclub
 
       @coach_seeded = true
       key = AnalysisCache.key(coach.config.model, coach.config.base_url || "",
-        @game, @depth, Lang.code)
+        @game, @depth, Lang.code, @user)
       @cache_key = key
       if cached = AnalysisCache.load(key)
         # A review of this game, model and depth happened before: the
