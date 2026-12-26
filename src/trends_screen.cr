@@ -76,7 +76,7 @@ module Chessclub
         chat_w = (viewport.x / 5).to_i.clamp(240, 300)
         screen.row(pad: 20, gap: 16) do
           main_h = main_height(viewport.y)
-          draw_main(screen, main_h, narrow: false)
+          draw_main(screen, main_h)
           @panel.draw(screen, chat_w, main_h - PANEL_CHROME, false)
         end
       else
@@ -89,7 +89,7 @@ module Chessclub
                    150.0
                  end
         screen.column(pad: 20, gap: 16) do
-          draw_main(screen, stacked_main_height(viewport.y, chat_h), narrow: true)
+          draw_main(screen, stacked_main_height(viewport.y, chat_h))
           @panel.draw(screen, viewport.x.to_i - 72, chat_h - PANEL_CHROME, true)
         end
       end
@@ -266,7 +266,7 @@ module Chessclub
       (viewport_h.to_i - 110 - chat_h.to_i - 16).clamp(200, 4000)
     end
 
-    private def draw_main(screen : Cui::Frame, height : Number, narrow : Bool) : Nil
+    private def draw_main(screen : Cui::Frame, height : Number) : Nil
       screen.column(gap: 0, grow: true) do
         screen.scroll(id: "trends-main", height: height) do
           screen.column(gap: 12) do
@@ -277,7 +277,7 @@ module Chessclub
             if report = @report
               draw_score(screen, report)
               draw_phases(screen, report)
-              draw_pressure(screen, report, narrow)
+              draw_pressure(screen, report)
               draw_openings(screen, report)
               draw_moments(screen, report)
             end
@@ -350,7 +350,10 @@ module Chessclub
     end
 
     # Errors with the clock against the player, and with time to spare.
-    private def draw_pressure(screen : Cui::Frame, report : Trends::Report, narrow : Bool) : Nil
+    # One line under another, never a row: the two rates together are
+    # wider than the card is on any but the largest windows, and a
+    # nowrap row there clips exactly the numbers that matter.
+    private def draw_pressure(screen : Cui::Frame, report : Trends::Report) : Nil
       pressure = report.pressure || return
 
       screen.card(pad: 12) do
@@ -358,21 +361,10 @@ module Chessclub
           moves: pressure.trouble_moves, rate: rate(pressure.trouble_rate))
         calm = Lang.t("%{errors} in %{moves} with time to spare (%{rate})", errors: pressure.calm_errors,
           moves: pressure.calm_moves, rate: rate(pressure.calm_rate))
-        if narrow
-          # A row would not fit both rates: one line each.
-          screen.column(gap: 6) do
-            screen.text(Lang.t("Time pressure"), size: 12, nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
-            screen.text(trouble, font: LibCui::Font::Mono)
-            screen.text(calm, font: LibCui::Font::Mono, color: screen.token_color(LibCui::Token::TextSecondary))
-          end
-        else
-          screen.row(gap: 10) do
-            screen.text(Lang.t("Time pressure"), size: 12, nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
-            screen.spacer
-            screen.text(trouble, nowrap: true, font: LibCui::Font::Mono)
-            screen.text(calm, nowrap: true, font: LibCui::Font::Mono,
-              color: screen.token_color(LibCui::Token::TextSecondary))
-          end
+        screen.column(gap: 6) do
+          screen.text(Lang.t("Time pressure"), size: 12, nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
+          screen.text(trouble, font: LibCui::Font::Mono)
+          screen.text(calm, font: LibCui::Font::Mono, color: screen.token_color(LibCui::Token::TextSecondary))
         end
         if report.uncastled_of > 0
           screen.text(Lang.t("Never castled in %{n} of %{total} losses (games longer than 12 moves).",
