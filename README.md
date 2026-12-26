@@ -25,6 +25,11 @@ one window. The layout follows the window, from wide to tall-and-narrow:
   expected points (Brilliant, Great, Best, Excellent, Good, Miss, Inaccuracy,
   Mistake, Blunder) with the marks on the scoresheet, plus the per-player
   accuracy percentage once the review is done.
+- **A cache that warms itself** — while the games list is open, the app
+  quietly judges the latest 10 games in the background (paused whenever
+  a review or the trends view needs the engine), so opening any of them
+  later is instant. `--warmup=off` or the settings toggle stops it;
+  `--preheat` does the same job unattended from the command line.
 - **Your language** — the interface speaks English, Spanish, Portuguese,
   French and German (`--lang`, the `lang` setting, or the menu in the
   settings window); the coach answers in it too. Adding another is one

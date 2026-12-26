@@ -135,8 +135,9 @@ module Chessclub
       end
     end
 
-    # Whether the list has games to look at.
-    private def games_shown? : Array(Summary)?
+    # Whether the list has games to look at: the Trends button and
+    # the background warmer both ask.
+    def games_shown? : Array(Summary)?
       games = @games
       games if games && !games.empty?
     end

@@ -20,6 +20,7 @@ module Chessclub
     @source : String
     @provider : String
     @language : String
+    @warmup : String
     @depth : Int32
     @note : String? = nil
     @saved : Bool = false
@@ -30,11 +31,12 @@ module Chessclub
     property hint : String? = nil
 
     def initialize(user : String, source : String, depth : Int32, pieces_name : String,
-                   language : String, coach : Coach::Config?, &on_save : Values -> Nil)
+                   language : String, warmup : String, coach : Coach::Config?, &on_save : Values -> Nil)
       @on_save = on_save
       @user_buf = buffer_of(user)
       @source = source
       @language = Lang::NAMES.has_key?(language) ? language : "en"
+      @warmup = warmup
       @depth_buf = buffer_of(depth.to_s)
       @depth = depth
       @pieces_name = pieces_name
@@ -54,7 +56,8 @@ module Chessclub
     # The values as the fields currently hold them.
     record Values, user : String, source : String, depth : Int32,
       pieces_name : String, provider : String, base_url : String,
-      model : String, api_key : String, language : String
+      model : String, api_key : String, language : String,
+      warmup : String
 
     def values : Values
       Values.new(
@@ -67,6 +70,7 @@ module Chessclub
         model: buffer_text(@model_buf),
         api_key: buffer_text(@key_buf),
         language: @language,
+        warmup: @warmup,
       )
     end
 
@@ -137,6 +141,10 @@ module Chessclub
               label(screen, Lang.t("language"))
               pick_language(screen)
             end
+            screen.row(gap: 12, align: 1) do
+              label(screen, Lang.t("background warm-up"))
+              pick_warmup(screen)
+            end
 
             screen.spacer
             screen.row(gap: 12, align: 1) do
@@ -182,6 +190,15 @@ module Chessclub
       {% for provider in ["openai", "proxy", "jimmy"] %}
         if screen.button({{ provider }}, variant: @provider == {{ provider }} ? LibCui::ButtonVariant::Primary : LibCui::ButtonVariant::Ghost)
           @provider = {{ provider }}
+        end
+      {% end %}
+    end
+
+    # Judge the latest games in the background, or not.
+    private def pick_warmup(screen : Cui::Frame) : Nil
+      {% for choice in ["on", "off"] %}
+        if screen.button(Lang.t({{ choice }}), variant: @warmup == {{ choice }} ? LibCui::ButtonVariant::Primary : LibCui::ButtonVariant::Ghost)
+          @warmup = {{ choice }}
         end
       {% end %}
     end
@@ -236,6 +253,7 @@ module Chessclub
         "llm-model"    => values.model,
         "llm-api-key"  => values.api_key,
         "lang"         => values.language,
+        "warmup"       => values.warmup,
       }.each do |key, text|
         merged[key] = YAML::Any.new(text)
       end

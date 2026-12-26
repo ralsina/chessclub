@@ -25,9 +25,9 @@ module Chessclub
     Chessclub: a chess board with your games on it.
 
     Usage:
-      chessclub (--demo | --trends-demo) [--pieces=<set>] [--depth=<plies>] [--engine=<which>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--lang=<code>] [--no-coach] [--print-config]
-      chessclub <pgn> [--pieces=<set>] [--depth=<plies>] [--engine=<which>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--lang=<code>] [--no-coach] [--print-config]
-      chessclub [--user=<name>] [--source=<site>] [--pieces=<set>] [--depth=<plies>] [--engine=<which>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--lang=<code>] [--no-coach] [--print-config]
+      chessclub (--demo | --trends-demo) [--pieces=<set>] [--depth=<plies>] [--engine=<which>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--lang=<code>] [--no-coach] [--warmup=<on|off>] [--print-config]
+      chessclub <pgn> [--pieces=<set>] [--depth=<plies>] [--engine=<which>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--lang=<code>] [--no-coach] [--warmup=<on|off>] [--print-config]
+      chessclub [--user=<name>] [--source=<site>] [--pieces=<set>] [--depth=<plies>] [--engine=<which>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--lang=<code>] [--no-coach] [--warmup=<on|off>] [--print-config]
       chessclub --preheat [--user=<name>] [--source=<site>] [--depth=<plies>] [--engine=<which>] [--lang=<code>]
       chessclub --list-pieces
       chessclub [--lang=<code>] [--engine=<which>] [--print-config]
@@ -77,6 +77,9 @@ module Chessclub
       --width=<points>   How wide to open the window [default: 1480].
       --height=<points>  How tall to open the window [default: 840]. The
                          layout follows the window, however it is resized.
+      --warmup=<on|off>  While the games list is open, judge the latest
+                         10 games in the background so reviews and the
+                         trends view open from the cache [default: on].
       --print-config   Print every setting as YAML, as the settings file
                        reads, and exit.
 
@@ -287,6 +290,16 @@ module Chessclub
     app.run { |screen| window.frame(screen) }
   end
 
+  # Whether the background warm-up is wanted. The config file may hold
+  # the word or YAML's own boolean (`warmup: off` parses as false).
+  private def self.warmup_of(options : Docopt::ConfigOptions) : Bool
+    value = options["--warmup"]?
+    return false if value == false
+
+    text = value.try(&.to_s.downcase)
+    !(text.nil? || text.in?("off", "false", "no"))
+  end
+
   # The unattended pre-heat: judge the latest games now so opening them
   # later costs nothing. Headless: no window is ever built.
   private def self.run_preheat(options : Docopt::ConfigOptions) : Int32
@@ -337,7 +350,7 @@ module Chessclub
         # Nobody named yet: the shell opens on the welcome screen instead
         # of exiting, and the games list waits for a name.
         shell = Shell.new(user || "", pieces, depth, coach, source_of(options),
-          engine_preference: engine_of(options))
+          engine_preference: engine_of(options), warmup: warmup_of(options))
         app.run { |screen| shell.frame(screen) }
         shell.close
       end
@@ -450,10 +463,13 @@ module Chessclub
     # A first launch with nobody named: the settings screen stands in
     # for the games list until a name is saved.
     @onboarding : Bool
+    # The quiet cache warmer: the latest games' verdicts, judged while
+    # the games list is on screen and nothing else needs the engine.
+    @preheat : Trends::Batch? = nil
 
     def initialize(@user : String, @pieces : PieceSet, @depth : Int32, @coach : Coach::Config?,
                    @source : String = "chesscom", @pieces_name : String = PieceSet::BUNDLED,
-                   @engine_preference : String = "auto")
+                   @engine_preference : String = "auto", @warmup : Bool = true)
       @onboarding = @user.empty?
       @picker = Picker.new(@user, @source)
       @settings = welcome_settings if @onboarding
@@ -490,7 +506,13 @@ module Chessclub
         elsif picker.settings_requested?
           open_settings
         end
+        drive_preheat(screen)
       end
+
+      # Branch-independent: keep frames coming while the warmer has work,
+      # or the frame that leaves a review for the list (which runs the
+      # review branch) would be the last one ever.
+      screen.request_frames if @preheat.try(&.running?)
     end
 
     def close : Nil
@@ -498,12 +520,42 @@ module Chessclub
       @review = nil
       @trends.try(&.close)
       @trends = nil
+      @preheat.try(&.cancel)
+      @preheat = nil
+    end
+
+    # The quiet cache warmer, driven only while the games list is on
+    # screen: any other view — a review, the trends, the settings —
+    # leaves it unpolled, its engine idling, and it resumes when the
+    # player comes back. Done, it frees the engine and goes away.
+    private def drive_preheat(screen : Cui::Frame) : Nil
+      batch = @preheat
+      if batch.nil?
+        # Started the frame the games arrive on, which is also the last
+        # frame the loading spinner asks for: fall through and poll, or
+        # no further frame would ever come.
+        if @warmup && !@user.empty? && (games = @picker.try(&.games_shown?))
+          batch = Trends::Batch.new(games.first(10), @user, @engine_preference, @depth)
+          @preheat = batch
+        else
+          return
+        end
+      end
+
+      batch.poll
+      # The idle list asks for no frames of its own: keep the pump
+      # running while the warmer has work.
+      screen.request_frames if batch.running?
+      if batch.done?
+        batch.cancel
+        @preheat = nil
+      end
     end
 
     # A settings screen with the welcome title on the first run; the
     # block lands on the games list once a name is saved.
     private def welcome_settings : SettingsScreen
-      SettingsScreen.new(@user, @source, @depth, @pieces_name, Lang.code, @coach) do |values|
+      SettingsScreen.new(@user, @source, @depth, @pieces_name, Lang.code, @warmup ? "on" : "off", @coach) do |values|
         apply_settings(values)
         # On the first run a saved name is the whole point of the screen:
         # land on the games list instead of asking to leave it.
@@ -540,7 +592,10 @@ module Chessclub
       end
       @coach = Chessclub.coach_from(values.provider, values.base_url.presence,
         values.model.presence, values.api_key.presence)
+      @warmup = values.warmup != "off"
       if list_moved
+        @preheat.try(&.cancel)
+        @preheat = nil
         @trends.try(&.close)
         @trends = nil
         @picker = Picker.new(@user, @source)

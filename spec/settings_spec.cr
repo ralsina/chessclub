@@ -15,7 +15,7 @@ module Chessclub
           user: "ralsina_lichess", source: "lichess", depth: 14,
           pieces_name: "staunty", provider: "openai",
           base_url: "https://api.z.ai/api/coding/paas/v4",
-          model: "glm-5.3-flash", api_key: "k", language: "es")
+          model: "glm-5.3-flash", api_key: "k", language: "es", warmup: "off")
         SettingsScreen.save_config(values)
 
         data = YAML.parse(File.read(File.join(sandbox, "chessclub", "config.yml")))
@@ -24,6 +24,7 @@ module Chessclub
         data["depth"].as_s.should eq("14")
         data["llm-model"].as_s.should eq("glm-5.3-flash")
         data["lang"].as_s.should eq("es")
+        data["warmup"].as_s.should eq("off")
         # A value the screen does not own keeps its type: a plain number
         # here used to raise a TypeCastError on Save.
         data["some_future_key"]?.try(&.as_i).should eq(7)
