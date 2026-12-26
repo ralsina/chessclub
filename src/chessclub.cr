@@ -552,7 +552,7 @@ module Chessclub
       elsif picker.trends_requested?
         @trends = TrendsScreen.new(picker.games, @user, @pieces, @depth, @coach, @engine_preference)
       elsif picker.practice_requested?
-        @practice = PracticeScreen.new(@pieces, @depth, @engine_preference, @user.presence || "you")
+        @practice = PracticeScreen.new(@pieces, @depth, @engine_preference, @user.presence || "you", @coach)
       elsif picker.puzzles_requested?
         @puzzles = PuzzlesScreen.new(picker.games, @pieces, @depth, @engine_preference,
           @user.presence || "you", @coach)

@@ -53,7 +53,9 @@ one window. The layout follows the window, from wide to tall-and-narrow:
   club, or full depth), move by clicking, undo a pair, resign, and
   watch the strength bar if you want it. When the game ends, the same
   coach review — with all its grading and comments — takes it from
-  there.
+  there. With a coach endpoint configured, the opponent talks: it has a
+  remark after every move — yours and its own — and you can type to it
+  mid-game, as at a club, to ask why it played what it did.
 - **Trends over your last games** — the **Trends** button on the games
   list judges your last 5, 10 or 20 games (all classes or one) with the
   same engine and cache as a single review, and shows what they add up

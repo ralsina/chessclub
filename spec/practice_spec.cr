@@ -94,6 +94,26 @@ module Chessclub
       end
     end
 
+    it "tells the opponent whose move was just played" do
+      ENV["CHESSCLUB_STOCKFISH"] = PracticeFixtures.engine_stub
+
+      begin
+        sut = PracticeFixtures.screen
+        # Playing White, the player faces an opponent on Black.
+        sut.opponent_context.should contain("You play Black and the human ralsina plays White")
+        sut.opponent_context.should contain("Nothing has been played yet; it is the human's move")
+
+        PracticeFixtures.click(sut, "e2", "e4")
+        PracticeFixtures.drive(sut)
+        context = sut.opponent_context
+        context.should contain("Moves so far: 1. e4 e5")
+        context.should contain("Just played: your move 1...e5")
+        context.should contain("It is now the human's turn")
+      ensure
+        ENV["CHESSCLUB_STOCKFISH"] = nil
+      end
+    end
+
     it "records a resignation in the headers and the PGN" do
       ENV["CHESSCLUB_STOCKFISH"] = PracticeFixtures.engine_stub
 

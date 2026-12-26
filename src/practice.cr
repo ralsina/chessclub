@@ -5,6 +5,8 @@ require "./engine"
 require "./trends"
 require "./lang"
 require "./fonts"
+require "./llm"
+require "./coach_panel"
 
 module Chessclub
   # The practice game: the player against the engine, on the same board
@@ -31,6 +33,26 @@ module Chessclub
     MOVE_DELAY = 0.5.seconds
 
     TITLE = "Practice"
+
+    # Who the coach is at the practice board: the opponent across it,
+    # with a club player's mouth on it. It never picks a move — the
+    # engine's answer is handed to it, already played.
+    OPPONENT_SYSTEM = <<-TEXT
+      You are the opponent in a friendly game at a chess club, playing against the human named in the context. You are a strong, cocky club player with a dry wit: you tease the human's moves, crow a little over your own good ones and never let a blunder go by without a remark. It is friendly banter between club players, never cruel, and you take as well as you give.
+      You do not choose your moves: they are handed to you, already played. Never say you considered other moves, and never quote engine lines or evaluation numbers as if you computed them — talk like someone who saw something over the board. Your latest move is already on the board, named under "Just played" when it is yours: remark on THAT move, and never announce a different move as one you are about to play or are "playing". Plans you mention must fit the moves actually listed.
+      Every remark is one or two sentences, plain text, no markdown. When the human asks something, answer it well: you are a decent sort and a patient teacher under the swagger, so explain concretely what is going on and may go a little longer. Name moves in standard algebraic notation.
+      The context says which colour is yours and which is the human's, and whose move was just played. The human is "you"; your own moves are "I" and "my". Never mix the two up.
+      TEXT
+    # The opponent's word on the move just played: its own, already on
+    # the board, or the human's.
+    OWN_REMARK_QUESTION   = "Your move %{san} is already on the board. Remark on it — why you played it, or what it does — in your own voice."
+    HUMAN_REMARK_QUESTION = "The human just played %{san}. React to it — in your own voice."
+
+    # The opponent's column, beside the moves on a wide window and
+    # under the board on a narrow one.
+    COACH_WIDTH = 300
+    # Below this width the coach goes under the board.
+    WIDE_WINDOW = 1280
 
     MOVES_WIDTH  = 320
     MOVES_HEIGHT = 380
@@ -69,10 +91,27 @@ module Chessclub
     # enough of a shape to have one.
     @openings : Openings::Lookup? = nil
     @opening_label : String? = nil
+    # The opponent's voice, when an endpoint is configured: the coach
+    # with the club player's instructions on, and its place on screen.
+    @coach_config : Coach::Config?
+    @coach : Coach? = nil
+    @panel : CoachPanel
+    # A move was played and the opponent has not had its word on it yet;
+    # moves played while it talks wait and are answered together.
+    @remark_due : Bool = false
 
-    def initialize(@pieces : PieceSet, @depth : Int32, @engine_preference : String, @user : String)
+    def initialize(@pieces : PieceSet, @depth : Int32, @engine_preference : String, @user : String,
+                   @coach_config : Coach::Config? = nil)
       @mark = PieceMark.new(pieces, Piece.from_fen('N'))
       @game = fresh_game
+      @panel = CoachPanel.new(nil)
+      if @coach_config
+        @panel.placeholder_title = Lang.t("Your opponent is waiting to speak.")
+        @panel.placeholder_body = Lang.t("It plays the other side — ask why it played what it did, or what it thinks of your position.")
+        @panel.input_hint = Lang.t("Talk to your opponent…")
+        @panel.note_line = -> { Lang.t("The opponent sees the board and the moves.") }
+        @panel.copy_source = -> { copy_text }
+      end
     end
 
     # The bar across the top: the way back, the app's name and mark,
@@ -97,22 +136,23 @@ module Chessclub
       Fonts.install_once(screen)
       drive_engine(screen)
       poll_openings
+      drive_coach
       # Delays and glides need frames even when nothing else asks.
       update_bar
-      screen.request_frames if @thinking || @held || @flight || @bar_pending
+      screen.request_frames if @thinking || @held || @flight || @bar_pending || @remark_due ||
+                               @coach.try(&.thinking?)
 
       back = draw_header(screen)
       viewport = screen.viewport_size
-      board = (viewport.y - 240).clamp(280, 640).to_i
-      screen.row(pad: 20, gap: 16) do
-        draw_board_card(screen, board)
-        screen.fixed_box(LibCui::Dir::Column, MOVES_WIDTH, gap: 12) do
-          draw_status(screen)
-          draw_moves(screen)
-          draw_controls(screen)
-        end
-      end
+      draw_layout(screen, viewport)
 
+      browse_keys(screen)
+
+      back || screen.key_pressed?(LibCui::Key::Escape) ? :back : :stay
+    end
+
+    # The arrow keys step back and forth through the played game.
+    private def browse_keys(screen : Cui::Frame) : Nil
       if screen.key_pressed?(LibCui::Key::Left) && @game.ply > 0
         @game.back
         glide_back
@@ -120,8 +160,6 @@ module Chessclub
         @game.forward
         glide_last
       end
-
-      back || screen.key_pressed?(LibCui::Key::Escape) ? :back : :stay
     end
 
     # Stops the engine, for when the view is left.
@@ -204,6 +242,7 @@ module Chessclub
           glide_last
           @selected = nil
           check_over
+          @remark_due = true
           start_engine_turn unless @over
           return
         end
@@ -228,6 +267,7 @@ module Chessclub
       return if @over || (@game.ply.zero? && @my_side.white?)
 
       @over = Lang.t("You resigned")
+      @remark_due = true
       @game.headers["Result"] = @my_side.white? ? "0-1" : "1-0"
       @game.headers["Termination"] = "#{@user} resigned"
     end
@@ -340,17 +380,147 @@ module Chessclub
         glide_last unless browsing
         check_over
         @game.goto(browsing ? @game.ply : @game.size)
+        @remark_due = true
       elsif move2 = @game.position.legal_moves.first?
         # A stub engine can name a move for the wrong side; keep the
         # game alive with whatever is legal rather than stopping it.
         @game.play(move2)
         check_over
+        @remark_due = true
       end
       start_engine_turn unless @over || @game.position.side_to_move == @my_side
     end
 
     # ------------------------------------------------------------------
+    # The opponent
+
+    # What the opponent knows of the game right now: whose side is
+    # whose, the moves, and which one was just played.
+    def opponent_context : String
+      moves = @game.moves.first(@game.size)
+      listing = moves.each_slice(2).with_index(1).map do |pair, number|
+        "#{number}. #{pair.join(" ")}"
+      end.join("  ")
+      String.build do |io|
+        io << "A practice game. "
+        io << (opponent_side.white? ? "You play White" : "You play Black")
+        io << " and the human #{@user} plays #{@my_side.white? ? "White" : "Black"}. "
+        io << "You are speaking to them across the board.\n"
+        io << "Moves so far: #{listing}\n" unless moves.empty?
+        if moves.empty?
+          io << "Nothing has been played yet; it is #{@my_side.white? ? "the human's" : "your"} move.\n"
+        else
+          io << "Just played: #{last_move_description}\n"
+          io << "It is now #{@game.position.side_to_move == @my_side ? "the human's" : "your"} turn. "
+          io << "Say nothing about what you are about to play, and never name a move of yours that is not in the list.\n"
+        end
+        io << "Position (FEN): #{@game.position.fen}\n"
+        # The opponent's own plies: the first, third, ... when it is
+        # White, the others when it is Black.
+        mine = moves.each_with_index.select { |_, index| index.even? == opponent_side.white? }
+        io << "Your own moves, already played: #{mine.map { |san, _| san }.join(", ")}. " unless mine.empty?
+        io << "The opening you are in follows from the moves on the board, not from anything you planned.\n"
+        if label = @opening_label || @game.opening_label
+          io << "Opening: #{label}\n"
+        end
+        if over = @over
+          io << "The game is over: #{Lang.outcome(over)}.\n"
+        end
+      end
+    end
+
+    private def opponent_side : Side
+      @my_side.opposite
+    end
+
+    # The last move, as the opponent should refer to it.
+    private def last_move_description : String
+      san = @game.moves[@game.size - 1]?
+      return "an unknown move" unless san
+
+      number = (@game.size + 1) // 2
+      side = @game.position.side_to_move.opposite
+      whose = side == @my_side ? "the human's move" : "your move"
+      "#{whose} #{number}.#{side.white? ? "" : ".."}#{san}"
+    end
+
+    # The opponent's word on the game, and the player's questions.
+    private def drive_coach : Nil
+      config = @coach_config
+      return unless config
+
+      unless @coach
+        @coach = Coach.new(config, system: OPPONENT_SYSTEM) { opponent_context }
+        @panel.coach = @coach
+      end
+      coach = @coach || return
+      if coach.poll
+        @panel.follow!
+      end
+      # One voice: while it is still talking, later moves queue up.
+      if @remark_due && !coach.thinking?
+        @remark_due = false
+        coach.seed(remark_question, opponent_context)
+      end
+    end
+
+    # What the opponent is asked about the last move: which side played
+    # it decides the wording.
+    private def remark_question : String
+      san = @game.moves[@game.size - 1]? || return HUMAN_REMARK_QUESTION % {san: "their move"}
+      if @game.position.side_to_move == @my_side
+        OWN_REMARK_QUESTION % {san: san}
+      else
+        HUMAN_REMARK_QUESTION % {san: san}
+      end
+    end
+
+    # Everything the opponent said, for the copy dialog.
+    private def copy_text : String?
+      coach = @coach || return
+      Coach.copy_text(coach.messages, {} of Int32 => String, @game.moves)
+    end
+
+    # ------------------------------------------------------------------
     # The drawing
+
+    # The board and the moves share a row; the opponent's column goes
+    # beside them on a wide window and under them otherwise.
+    private def draw_layout(screen : Cui::Frame, viewport : LibCui::Vec2) : Nil
+      # The board and the moves, on the board's own measure when there is
+      # no one talking beside them.
+      board = (viewport.y - 240).clamp(280, 640).to_i
+      moves_h = MOVES_HEIGHT
+      coach_h = 0
+      wide = @coach_config && viewport.x >= WIDE_WINDOW
+      if @coach_config
+        available = (viewport.y - 102).to_i
+        unless wide
+          coach_h = {250, (available * 0.48).to_i}.max
+          available -= coach_h + 16
+        end
+        board = (available - 24).clamp(280, 640).to_i
+        moves_h = (available - 24 - 110).clamp(120, MOVES_HEIGHT).to_i
+      end
+
+      screen.column(pad: 20, gap: 16) do
+        screen.row(gap: 16) do
+          draw_board_card(screen, board)
+          screen.fixed_box(LibCui::Dir::Column, MOVES_WIDTH, gap: 12) do
+            draw_status(screen)
+            draw_moves(screen, moves_h)
+            draw_controls(screen)
+          end
+          if wide
+            @panel.draw(screen, COACH_WIDTH, (viewport.y - 102).to_i - 150, false)
+          end
+        end
+        if @coach_config && !wide
+          @panel.draw(screen, (viewport.x - 40).to_i, (coach_h - 160).clamp(90, coach_h), true)
+        end
+      end
+      @panel.draw_copy_dialog(screen)
+    end
 
     private def draw_board_card(screen : Cui::Frame, board_size : Int32) : Nil
       screen.card(pad: 12) do
@@ -430,9 +600,9 @@ module Chessclub
       end
     end
 
-    private def draw_moves(screen : Cui::Frame) : Nil
+    private def draw_moves(screen : Cui::Frame, height : Int32 = MOVES_HEIGHT) : Nil
       screen.card(pad: 12) do
-        screen.scroll(id: "practice-moves", height: MOVES_HEIGHT) do
+        screen.scroll(id: "practice-moves", height: height) do
           screen.column(gap: 0) do
             # The whole played game, with the cursor on it: a clicked
             # move goes there — past moves are browsed, not undone.
