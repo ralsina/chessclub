@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chessclub — Native chess game review &amp; AI coach</title>
+  <meta name="description" content="A fast native desktop app for reviewing your Chess.com and Lichess games with Stockfish, a built-in engine fallback, multi-game Trends, an evaluation graph, practice games against a talking opponent, puzzles from your own blunders, and a coach grounded in engine lines.">
+  <link rel="icon" type="image/png" href="assets/img/wN.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top">
+        <img class="brand-mark" src="assets/img/wN.png" alt="" width="28" height="28">
+        <span class="brand-name">Chessclub</span>
+      </a>
+      <nav class="site-nav" aria-label="Primary">
+        <a href="#features">Features</a>
+        <a href="#screenshots">Screenshots</a>
+        <a href="#coach">Coach</a>
+        <a href="#get-started">Get started</a>
+        <a class="nav-github" href="https://github.com/ralsina/chessclub" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container">
+        <div class="hero-copy">
+          <div class="hero-pills">
+            <span class="pill">Native Crystal + CUI</span>
+            <span class="pill">Stockfish + built-in Faile</span>
+            <span class="pill">Practice &amp; puzzles</span>
+            <span class="pill">MIT Licensed</span>
+          </div>
+          <h1>Your chess games, the engine&rsquo;s verdict, and a coach that explains <em>why</em>.</h1>
+          <p class="hero-sub">
+            A single fast desktop binary &mdash; no web stack, no subscription. Pull your latest
+            Chess.com or Lichess games, grade every move from <span class="mono">!!</span> to
+            <span class="mono">??</span>, see the whole game swing on an evaluation graph, spot
+            recurring habits across your last 10&ndash;20 games, then sit down to practice against
+            an opponent that talks back, or solve puzzles made from your own blunders.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#get-started">Build &amp; run</a>
+            <a class="btn btn-ghost" href="#screenshots">See screenshots</a>
+            <a class="btn btn-ghost" href="https://github.com/ralsina/chessclub/releases" target="_blank" rel="noopener">Releases</a>
+          </div>
+        </div>
+
+        <figure class="hero-frame">
+          <div class="window-chrome">
+            <span class="chrome-dot"></span>
+            <span class="chrome-dot"></span>
+            <span class="chrome-dot"></span>
+            <span class="chrome-title">Chessclub &mdash; Anderssen vs. Kieseritzky (1851)</span>
+          </div>
+          <button class="shot-zoom" type="button" data-shot="assets/img/review.png" data-caption="Game review: board, evaluation bar, best-move arrow, chess.com-style grades, the evaluation graph with its turning points, and grounded coach commentary." aria-label="Enlarge game review screenshot">
+            <img src="assets/img/review.png" alt="Chessclub reviewing the Immortal Game with evaluation bar, best-move arrow, graded moves, the evaluation graph, and coach commentary" width="1480" height="840">
+          </button>
+          <figcaption class="grade-strip" aria-label="Move grading legend">
+            <span class="grade grade-brilliant"><b>!!</b> Brilliant</span>
+            <span class="grade grade-great"><b>!</b> Great</span>
+            <span class="grade grade-best"><b>&#9733;</b> Best</span>
+            <span class="grade grade-good"><b>&#10003;</b> Good</span>
+            <span class="grade grade-miss"><b>&#10007;</b> Miss</span>
+            <span class="grade grade-inaccuracy"><b>?!</b> Inaccuracy</span>
+            <span class="grade grade-mistake"><b>?</b> Mistake</span>
+            <span class="grade grade-blunder"><b>??</b> Blunder</span>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="features" class="section">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">What you get</p>
+          <h2>Built for actual post-game review, not cluttered dashboards.</h2>
+          <p class="section-lead">Everything lives in one responsive native window with embedded Inter, Fraunces, and IBM Plex Mono typefaces.</p>
+        </div>
+
+        <div class="feature-grid">
+          <article class="feature-card">
+            <div class="feature-icon" aria-hidden="true">&#8644;</div>
+            <h3>Your games, zero copy-paste</h3>
+            <p>Connects to Chess.com or Lichess public read-only APIs with just your username and lists your latest games with opponent, result, time control and colour. A first run opens on a welcome screen, not an error: name yourself, tune the coach, and the list appears.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon" aria-hidden="true">&#9881;</div>
+            <h3>Works with nothing installed</h3>
+            <p>Uses Stockfish automatically when available (<span class="mono">CHESSCLUB_STOCKFISH</span> or <span class="mono">$PATH</span>), and falls back to an in-process port of MIT Faile.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon" aria-hidden="true">&#9733;</div>
+            <h3>Expected-points grading</h3>
+            <p>Every move is classified from Brilliant to Blunder with scoresheet marks, an eval bar, best-move arrow, captured material, and per-player accuracy percentages.</p>
+          </article>
+
+          <article class="feature-card feature-card-accent">
+            <div class="feature-icon" aria-hidden="true">&#9670;</div>
+            <h3>Trends across recent games</h3>
+            <p>Batch-analyze your last 5, 10, or 20 games: accuracy by colour and phase, time-pressure error rates, uncastled losses, openings, and clickable worst moments.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon" aria-hidden="true">&#9889;</div>
+            <h3>Self-warming verdict cache</h3>
+            <p>While the games list is open, Chessclub quietly judges your latest 10 games in the background. Reopening any review or Trends batch is instant &mdash; and <span class="mono">--preheat</span> does the same unattended from the command line.</p>
+          </article>
+
+          <article class="feature-card feature-card-accent">
+            <div class="feature-icon" aria-hidden="true">&#128081;</div>
+            <h3>Practice against an opponent that talks</h3>
+            <p>Play the engine at easy, club or full strength, as either colour. With a coach configured it has a remark after every move &mdash; yours and its own &mdash; and you can ask it, mid-game, why it played what it did. It varies its openings, shows the opening's name, and lets you step back through the game.</p>
+          </article>
+
+          <article class="feature-card feature-card-accent">
+            <div class="feature-icon" aria-hidden="true">&#127939;</div>
+            <h3>Revenge Mode: puzzles from your blunders</h3>
+            <p>Every game the engine has judged holds the positions where you went wrong. The Puzzles screen turns them into drills: find the better move you missed, take a hint that first marks the piece and then asks the coach, and review the whole game afterwards.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon" aria-hidden="true">&#12553;</div>
+            <h3>The evaluation graph</h3>
+            <p>One bar per move under the scoresheet: rising while White is better, sinking while Black is. Dots mark the moves that turned the game, and a click on the picture jumps straight to that move.</p>
+          </article>
+
+
+          <article class="feature-card">
+            <div class="feature-icon" aria-hidden="true">&#10551;</div>
+            <h3>Explore what-if lines</h3>
+            <p>Click any piece on the board to branch off into a side line. A dedicated engine evaluates the new position while the coach tracks where you diverged.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon" aria-hidden="true">&#9201;</div>
+            <h3>Clocks &amp; time pressure</h3>
+            <p>For timed games, every move displays remaining time with a draining bar &mdash; and Trends compares errors in time trouble against calm moves.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon" aria-hidden="true">&#127760;</div>
+            <h3>Speaks your language</h3>
+            <p>Full interface and coach responses in English, Spanish, Portuguese, French, and German. Adding another language is a single dictionary file.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon" aria-hidden="true">&#9635;</div>
+            <h3>One window, any size</h3>
+            <p>Reflows cleanly from wide three-column desktop monitors down to tall, narrow split-screen windows. Static Linux and macOS builds via CI.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="screenshots" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">Screenshots</p>
+          <h2>Clean, fast, and readable at a glance.</h2>
+          <p class="section-lead">Click any tab to preview, or click a screenshot to inspect it full-size.</p>
+        </div>
+
+        <div class="tabs" role="tablist" aria-label="Application screenshots">
+          <button class="tab is-active" type="button" role="tab" aria-selected="true" aria-controls="panel-review" id="tab-review" data-tab="review">Game review</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-trends" id="tab-trends" data-tab="trends">Trends</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-practice" id="tab-practice" data-tab="practice">Practice</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-puzzles" id="tab-puzzles" data-tab="puzzles">Puzzles</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-picker" id="tab-picker" data-tab="picker">Games picker</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-narrow" id="tab-narrow" data-tab="narrow">Narrow layout</button>
+        </div>
+
+        <div class="tab-panels">
+          <figure class="shot-panel is-active" id="panel-review" role="tabpanel" aria-labelledby="tab-review">
+            <button class="shot-zoom" type="button" data-shot="assets/img/review.png" data-caption="Game review: evaluation bar, best-move arrow, captured material, graded scoresheet, the evaluation graph, and grounded coach chat." aria-label="Enlarge game review screenshot">
+              <img src="assets/img/review.png" alt="Chessclub game review screen">
+            </button>
+            <figcaption>
+              <strong>Game review</strong> &mdash; Eval bar, best-move hint arrow, captured material, graded scoresheet, the evaluation graph with a dot on each turning point, and the coach's reading of the move.
+            </figcaption>
+          </figure>
+
+          <figure class="shot-panel" id="panel-trends" role="tabpanel" aria-labelledby="tab-trends" hidden>
+            <button class="shot-zoom" type="button" data-shot="assets/img/trends.png" data-caption="Trends: score, accuracy by phase, time-pressure error rate, opening table, worst moments, and coach synthesis." aria-label="Enlarge trends screenshot">
+              <img src="assets/img/trends.png" alt="Chessclub trends analysis screen">
+            </button>
+            <figcaption>
+              <strong>Trends</strong> &mdash; Multi-game score, colour and phase accuracy, time-pressure comparison, opening breakdown, and a coach reading of your recurring leaks.
+            </figcaption>
+          </figure>
+
+          <figure class="shot-panel" id="panel-practice" role="tabpanel" aria-labelledby="tab-practice" hidden>
+            <button class="shot-zoom" type="button" data-shot="assets/img/practice.png" data-caption="Practice: play the engine, browse the moves, read the opening, and trade remarks with your opponent." aria-label="Enlarge practice game screenshot">
+              <img src="assets/img/practice.png" alt="Chessclub practice game with a talking opponent" width="1480" height="840">
+            </button>
+            <figcaption>
+              <strong>Practice</strong> &mdash; A game against the engine with the opening's name, a move list you can step through, an optional strength bar, captured material, and an opponent with something to say about every move.
+            </figcaption>
+          </figure>
+
+          <figure class="shot-panel" id="panel-puzzles" role="tabpanel" aria-labelledby="tab-puzzles" hidden>
+            <button class="shot-zoom" type="button" data-shot="assets/img/puzzles.png" data-caption="Revenge Mode: your own blunders as puzzles, taken from games the engine has already judged." aria-label="Enlarge puzzles screenshot">
+              <img src="assets/img/puzzles.png" alt="Chessclub puzzles made from the player's own blunders" width="1480" height="840">
+            </button>
+            <figcaption>
+              <strong>Puzzles</strong> &mdash; Revenge Mode. The positions where you blundered, worst first: find the better move, ask for a hint, and go on to review the game it came from.
+            </figcaption>
+          </figure>
+
+          <figure class="shot-panel" id="panel-picker" role="tabpanel" aria-labelledby="tab-picker" hidden>
+            <button class="shot-zoom" type="button" data-shot="assets/img/picker.png" data-caption="Games picker: latest Chess.com or Lichess games with date, opponent, outcome badge, time class, and side." aria-label="Enlarge games picker screenshot">
+              <img src="assets/img/picker.png" alt="Chessclub games list picker">
+            </button>
+            <figcaption>
+              <strong>Games picker</strong> &mdash; Latest games from Chess.com or Lichess with fixed-width outcome, time-class, and side columns. Click any row to jump straight in.
+            </figcaption>
+          </figure>
+
+          <figure class="shot-panel shot-panel-narrow" id="panel-narrow" role="tabpanel" aria-labelledby="tab-narrow" hidden>
+            <button class="shot-zoom" type="button" data-shot="assets/img/narrow.png" data-caption="Responsive narrow layout: board and moves stay side by side, coach moves neatly below." aria-label="Enlarge narrow layout screenshot">
+              <img src="assets/img/narrow.png" alt="Chessclub narrow responsive layout">
+            </button>
+            <figcaption>
+              <strong>Narrow layout</strong> &mdash; Tucked beside a browser or editor, the layout reflows automatically so the board, moves, and coach stay usable.
+            </figcaption>
+          </figure>
+        </div>
+
+        <div class="shot-thumbs">
+          <button class="thumb" type="button" data-shot="assets/img/review.png" data-caption="Game review">
+            <img src="assets/img/review.png" alt="Thumbnail of game review">
+            <span>Review</span>
+          </button>
+          <button class="thumb" type="button" data-shot="assets/img/trends.png" data-caption="Trends">
+            <img src="assets/img/trends.png" alt="Thumbnail of trends view">
+            <span>Trends</span>
+          </button>
+          <button class="thumb" type="button" data-shot="assets/img/practice.png" data-caption="Practice game">
+            <img src="assets/img/practice.png" alt="Thumbnail of a practice game">
+            <span>Practice</span>
+          </button>
+          <button class="thumb" type="button" data-shot="assets/img/puzzles.png" data-caption="Puzzles">
+            <img src="assets/img/puzzles.png" alt="Thumbnail of the puzzles screen">
+            <span>Puzzles</span>
+          </button>
+          <button class="thumb" type="button" data-shot="assets/img/picker.png" data-caption="Games picker">
+            <img src="assets/img/picker.png" alt="Thumbnail of games picker">
+            <span>Picker</span>
+          </button>
+          <button class="thumb thumb-narrow" type="button" data-shot="assets/img/narrow.png" data-caption="Narrow layout">
+            <img src="assets/img/narrow.png" alt="Thumbnail of narrow layout">
+            <span>Narrow</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section id="coach" class="section">
+      <div class="container coach-layout">
+        <div class="coach-card">
+          <img class="coach-avatar" src="assets/img/face.png" alt="Chessclub coach portrait" width="88" height="88">
+          <div>
+            <p class="eyebrow">Engine-grounded coaching</p>
+            <h2>A coach that explains instead of inventing tactics.</h2>
+            <p class="section-lead">
+              Most LLM chess chats hallucinate illegal moves. Chessclub hands the coach Stockfish&rsquo;s
+              actual top lines, expected continuations, captures, checks, mates, and verdict before every
+              answer &mdash; and tells it plainly to stick to what the engine proved.
+            </p>
+          </div>
+        </div>
+
+        <div class="coach-options">
+          <div class="mini-card">
+            <h3>Any OpenAI-compatible API</h3>
+            <p>Point <span class="mono">llm-base-url</span> and <span class="mono">llm-model</span> at your own provider or local server.</p>
+          </div>
+          <div class="mini-card">
+            <h3>Shared relay (<span class="mono">bin/proxy</span>)</h3>
+            <p>Self-host a lightweight relay holding your key, forcing <span class="mono">glm-4.7-flash</span>, with chess-only gating, token caps, and per-IP rate limiting.</p>
+          </div>
+          <div class="mini-card">
+            <h3>The same voice, across the board</h3>
+            <p>In a practice game the coach sits down as your opponent: it remarks on every move, answers what you ask it, and still never invents a move &mdash; the engine plays, it talks.</p>
+          </div>
+          <div class="mini-card">
+            <h3>No key at all</h3>
+            <p>Run <span class="mono">--llm-provider jimmy</span> for free experimental chat, or <span class="mono">--no-coach</span> for pure engine review and Trends numbers.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="get-started" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">Get started</p>
+          <h2>Build in one minute, run with one command.</h2>
+          <p class="section-lead">Requires Crystal &ge; 1.16.3 and a C++ compiler (for the vendored <span class="mono">libchess</span>). Stockfish is optional.</p>
+        </div>
+
+        <div class="code-grid">
+          <div class="code-card">
+            <div class="code-head">
+              <span>Build &amp; run</span>
+              <button class="copy-btn" type="button" data-copy="shards install&#10;shards build&#10;./bin/chessclub            # welcome screen or your latest games&#10;./bin/chessclub --demo     # the Immortal Game&#10;./bin/chessclub --trends-demo">Copy</button>
+            </div>
+            <pre><code>shards install
+shards build
+./bin/chessclub            # welcome screen or your latest games
+./bin/chessclub --demo     # the Immortal Game
+./bin/chessclub --trends-demo</code></pre>
+          </div>
+
+          <div class="code-card">
+            <div class="code-head">
+              <span>~/.config/chessclub/config.yml</span>
+              <button class="copy-btn" type="button" data-copy="user: your-username&#10;source: chesscom          # or lichess&#10;lang: en                  # en, es, pt, fr, de&#10;llm-base-url: https://api.z.ai/api/coding/paas/v4&#10;llm-model: glm-5.3-flash&#10;llm-api-key: your-key-here">Copy</button>
+            </div>
+            <pre><code>user: your-username
+source: chesscom          # or lichess
+lang: en                  # en, es, pt, fr, de
+llm-base-url: https://api.z.ai/api/coding/paas/v4
+llm-model: glm-5.3-flash
+llm-api-key: your-key-here</code></pre>
+          </div>
+        </div>
+
+        <div class="extra-flags">
+          <span><code class="mono">--preheat</code> warm the cache for your latest 10 games</span>
+          <span><code class="mono">--engine faile</code> test the built-in engine</span>
+          <span><code class="mono">--depth 14</code> tune search depth</span>
+          <span><code class="mono">--no-coach</code> engine &amp; Trends only</span>
+          <span><code class="mono">--warmup=off</code> no background analysis</span>
+          <span><code class="mono">--lang es</code> es, pt, fr, de</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="brand">
+        <img class="brand-mark" src="assets/img/wN.png" alt="" width="24" height="24">
+        <span class="brand-name">Chessclub</span>
+      </div>
+      <p class="footer-meta">
+        MIT License &middot; Built with Crystal, CUI &amp; libchess &middot; Typefaces: Inter, Fraunces &amp; IBM Plex Mono (SIL OFL)
+      </p>
+      <a class="footer-link" href="https://github.com/ralsina/chessclub" target="_blank" rel="noopener">github.com/ralsina/chessclub</a>
+    </div>
+  </footer>
+
+  <div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" aria-label="Screenshot preview">
+    <button class="lightbox-close" type="button" aria-label="Close preview">&times;</button>
+    <button class="lightbox-nav lightbox-prev" type="button" aria-label="Previous screenshot">&#8249;</button>
+    <figure class="lightbox-figure">
+      <img id="lightbox-img" src="" alt="">
+      <figcaption id="lightbox-caption"></figcaption>
+    </figure>
+    <button class="lightbox-nav lightbox-next" type="button" aria-label="Next screenshot">&#8250;</button>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
