@@ -15,7 +15,9 @@ one window. The layout follows the window, from wide to tall-and-narrow:
 - **Your games, no copy-paste** — it opens your latest games on chess.com or
   lichess to pick from (`--source`, chess.com by default; both public APIs,
   read-only, your username in the config), and takes any PGN by path or
-  pasted into the import dialog.
+  pasted into the import dialog. The list shows one card per game: its final
+  position, opponent, result and colour, the opening, and your accuracy and
+  blunders for the games the engine has already judged.
 - **A built-in engine, no install** — analysis runs on Stockfish when it
   is there (`CHESSCLUB_STOCKFISH` or on the path), and otherwise on a
   small engine built into the app (a port of Adrien Regimbald's MIT

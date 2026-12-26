@@ -1,5 +1,50 @@
 require "./chesscom"
 require "./lichess"
+require "./board"
+require "./cache"
+require "./trends"
+require "./puzzles"
+require "./fonts"
+
+module Chessclub
+  # What the games list knows about one game beyond its row: how it
+  # ended on the board, what was played, and the engine's grades when
+  # it has judged it.
+  record Facts, fen : String, plies : Int32, opening : String?,
+    accuracy : Float64?, blunders : Int32? do
+    # Nothing known yet, for a game still being looked at.
+    NONE = new(Position::START, 0, nil, nil, nil)
+
+    # Reads the game itself, and its cached verdicts when there are
+    # any, under whichever engine judged it.
+    def self.of(summary : Summary, user : String, fingerprints : Array(String), depth : Int32) : Facts
+      game = Game.load(summary.pgn)
+      game.to_end
+      # The opening as the headers name it; else the first moves.
+      opening = game.opening_label || game.moves.first(6).each_slice(2).with_index(1)
+        .map { |pair, number| "#{number}. #{pair.join(" ")}" }.join("  ")
+
+      verdicts = nil
+      fingerprints.each do |fingerprint|
+        verdicts = VerdictsCache.load(VerdictsCache.key(fingerprint, depth, game), game)
+        break if verdicts
+      end
+      return new(game.position.fen, game.size, opening, nil, nil) unless verdicts
+
+      judgements = Review.of(game, verdicts)
+      white = summary.side_of(user) == :white
+      totals = Accuracy.game(judgements, game.size, game.white_moves_first?)
+      accuracy = totals ? (white ? totals.white : totals.black) : nil
+      side = white ? Side::White : Side::Black
+      blunders = judgements.count do |ply, judgement|
+        judgement.label == Label::Blunder && Review.mover_of(ply, game.white_moves_first?) == side
+      end
+      new(game.position.fen, game.size, opening, accuracy, blunders)
+    rescue Exception
+      NONE
+    end
+  end
+end
 
 module Chessclub
   # The screen that opens a game: the player's latest games on one of
@@ -10,6 +55,7 @@ module Chessclub
     @failed : String? = nil
     # The fetch runs in its own execution context; its answer waits here.
     @loaded : Array(Summary)? = nil
+    @loaded_facts : Array(Facts) = [] of Facts
     @failed_pending : String? = nil
     @lock = Mutex.new
     @worker : Fiber::ExecutionContext::Parallel
@@ -20,6 +66,19 @@ module Chessclub
     @import_buffer : Bytes
     @import_error : String? = nil
     @mark : PieceMark
+    @pieces : PieceSet
+    @depth : Int32
+    # What is known about each game, in the list's own order.
+    @facts : Array(Facts) = [] of Facts
+    # Each game's end-position board, by its canvas id.
+    @boards : Hash(String, Board) = {} of String => Board
+    # The engines whose verdicts may be cached.
+    @fingerprints : Array(String)
+    # How wide a game's card is, and the gap between cards.
+    CARD_WIDTH  = 264
+    CARD_HEIGHT = 200
+    CARD_GAP    =  12
+    BOARD_SIZE  = 104
     # The settings gear in the header was clicked this frame.
     @settings_requested : Bool = false
     # The Trends button was clicked this frame.
@@ -29,10 +88,12 @@ module Chessclub
     # The Puzzles button was clicked this frame.
     @puzzles_requested : Bool = false
 
-    def initialize(@user : String, @source : String = "chesscom")
+    def initialize(@user : String, @source : String = "chesscom", @pieces : PieceSet = PieceSet.open(PieceSet::BUNDLED),
+                   @depth : Int32 = 10, engine_preference : String = "auto")
       @worker = Fiber::ExecutionContext::Parallel.new("picker", 1)
       @import_buffer = Bytes.new(16384)
-      @mark = PieceMark.new(PieceSet.open(PieceSet::BUNDLED), Piece.from_fen('N'))
+      @mark = PieceMark.new(pieces, Piece.from_fen('N'))
+      @fingerprints = Puzzles.fingerprints_known(engine_preference)
       fetch unless @user.empty?
     end
 
@@ -87,7 +148,10 @@ module Chessclub
       end
       @worker.spawn do
         games = @source == "lichess" ? Lichess.latest(@user) : Chesscom.latest(@user)
-        @lock.synchronize { @loaded = games }
+        # What each game holds, read off-screen so the list can show it
+        # from its first frame.
+        facts = games.map { |game| Facts.of(game, @user, @fingerprints, @depth) }
+        @lock.synchronize { @loaded = games; @loaded_facts = facts }
       rescue ex : Exception
         @lock.synchronize { @failed_pending = ex.message }
       end
@@ -126,6 +190,7 @@ module Chessclub
       @lock.synchronize do
         if games = @loaded
           @games = games
+          @facts = @loaded_facts
           @loaded = nil
         end
         if failed = @failed_pending
@@ -191,49 +256,109 @@ module Chessclub
       elsif (games = @games) && games.empty?
         screen.text(Lang.t("No games in the last two months."))
       elsif games
-        # The list fills whatever the window offers below its header.
+        # The cards fill whatever the window offers below its header,
+        # in as many columns as fit.
         viewport = screen.viewport_size
         height = (viewport.y.to_i - 210).clamp(180, 720)
+        inner = viewport.x.to_i - 40
+        columns = ((inner + CARD_GAP) // (CARD_WIDTH + CARD_GAP)).clamp(1, 8)
         screen.scroll(id: "games", height: height) do
-          screen.column(gap: 4) do
-            games.each do |game|
-              draw_game(screen, game)
+          screen.column(gap: CARD_GAP) do
+            first_in_row = 0
+            games.each_slice(columns) do |slice|
+              screen.row(gap: CARD_GAP) do
+                slice.each_with_index do |game, column|
+                  index = first_in_row + column
+                  # One size per cell, whatever its text asks for: the
+                  # cards then line up in columns down the rows.
+                  screen.fixed_box(LibCui::Dir::Column, CARD_WIDTH, 0, height: CARD_HEIGHT) do
+                    draw_card(screen, game, @facts[index]? || Facts::NONE)
+                  end
+                end
+              end
+              first_in_row += slice.size
             end
           end
         end
       end
     end
 
-    private def draw_game(screen : Cui::Frame, game : Summary) : Nil
-      clicked = screen.card(clickable: true, pad_x: 10, pad_y: 6) do
+    # One game as a card: how it ended on the board, who it was against
+    # and how it went, what was played, and the grades when there are
+    # any. A click anywhere on it opens the review.
+    private def draw_card(screen : Cui::Frame, game : Summary, facts : Facts) : Nil
+      from_board = nil
+      # The text lines clip to what the card has left; they must not
+      # decide how wide it is.
+      text_w = CARD_WIDTH - 20 - BOARD_SIZE - 10
+      lines_w = CARD_WIDTH - 20
+      clicked = screen.card(clickable: true, pad: 10) do
         screen.row(gap: 10) do
-          screen.text(game.played_at, nowrap: true, font: LibCui::Font::Mono,
-            color: screen.token_color(LibCui::Token::TextMuted))
-          screen.text(game.opponent_of(@user), grow: true)
-
-          # Fixed slots, so every row's badges and side sit in the same
-          # columns whatever their text widths are.
-          outcome = game.outcome_of(@user)
-          tone = case outcome
-                 when :win  then LibCui::Tone::Success
-                 when :loss then LibCui::Tone::Danger
-                 else            LibCui::Tone::Neutral
-                 end
-          screen.fixed_box(LibCui::Dir::Row, 82, gap: 0) do
-            screen.badge(Lang.t(outcome.to_s), tone: tone)
-          end
-          screen.fixed_box(LibCui::Dir::Row, 62, gap: 0) do
-            screen.text(Lang.t(game.time_class), nowrap: true, size: 12,
-              font: LibCui::Font::Mono,
-              color: screen.token_color(LibCui::Token::TextSecondary))
-          end
-          screen.fixed_box(LibCui::Dir::Row, 86, gap: 0) do
-            screen.text(game.side_of(@user) == :white ? Lang.t("as White") : Lang.t("as Black"), nowrap: true,
-              color: screen.token_color(LibCui::Token::TextMuted))
+          from_board = draw_end_board(screen, game, facts)
+          screen.fixed_box(LibCui::Dir::Column, CARD_WIDTH - 20 - BOARD_SIZE - 10, gap: 5) do
+            screen.fixed_box(LibCui::Dir::Row, text_w, gap: 0) do
+              screen.text(game.opponent_of(@user), nowrap: true, size: 14)
+            end
+            screen.row(gap: 6) do
+              outcome = game.outcome_of(@user)
+              tone = case outcome
+                     when :win  then LibCui::Tone::Success
+                     when :loss then LibCui::Tone::Danger
+                     else            LibCui::Tone::Neutral
+                     end
+              screen.badge(Lang.t(outcome.to_s), tone: tone)
+              screen.text(game.side_of(@user) == :white ? Lang.t("as White") : Lang.t("as Black"),
+                nowrap: true, size: 12, color: screen.token_color(LibCui::Token::TextMuted))
+            end
           end
         end
+        # Date and time class get the card's full width: they are what
+        # a narrow column clips first.
+        screen.fixed_box(LibCui::Dir::Row, lines_w, gap: 0) do
+          screen.text("#{Lang.t(game.time_class)} · #{game.played_at}", nowrap: true, size: 12,
+            font: LibCui::Font::Mono, color: screen.token_color(LibCui::Token::TextSecondary))
+        end
+        if opening = facts.opening
+          screen.fixed_box(LibCui::Dir::Row, lines_w, gap: 0) do
+            screen.text(opening, nowrap: true, size: 12,
+              color: screen.token_color(LibCui::Token::TextSecondary))
+          end
+        else
+          screen.spacer
+        end
+        screen.fixed_box(LibCui::Dir::Row, lines_w, gap: 0) do
+          screen.text(card_grades(facts), nowrap: true, size: 12,
+            font: LibCui::Font::Mono, color: screen.token_color(LibCui::Token::TextMuted))
+        end
       end
-      @picked = game.pgn if clicked
+      @picked = game.pgn if clicked || from_board
+    end
+
+    # The line under the opening: the engine's grades when it has
+    # judged the game, and until then how long the game was.
+    private def card_grades(facts : Facts) : String
+      if accuracy = facts.accuracy
+        blunders = facts.blunders || 0
+        words = blunders == 1 ? Lang.t("1 blunder") : Lang.t("%{n} blunders", n: blunders)
+        "#{accuracy.round(1)}% · #{words}"
+      else
+        Lang.t("%{n} moves", n: (facts.plies + 1) // 2)
+      end
+    end
+
+    # The board as the game left it, the player's side at the bottom.
+    # Returns true when the board itself was clicked. Each game's board
+    # is made once and kept: the board is painted after this frame's
+    # code is gone, and one made per frame would be reclaimed under it.
+    private def draw_end_board(screen : Cui::Frame, game : Summary, facts : Facts) : Bool
+      id = "picker-board-#{game.url.hash}"
+      board = @boards[id] ||= begin
+        made = Board.new(facts.fen)
+        made.piece_set = @pieces
+        made.flipped = game.side_of(@user) == :black
+        made
+      end
+      !board.draw(screen, BOARD_SIZE, id: id).nil?
     end
 
     private def draw_import(screen : Cui::Frame) : Nil

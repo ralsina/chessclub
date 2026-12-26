@@ -485,7 +485,7 @@ module Chessclub
                    @source : String = "chesscom", @pieces_name : String = PieceSet::BUNDLED,
                    @engine_preference : String = "auto", @warmup : Bool = true)
       @onboarding = @user.empty?
-      @picker = Picker.new(@user, @source)
+      @picker = Picker.new(@user, @source, @pieces, @depth, @engine_preference)
       @settings = welcome_settings if @onboarding
     end
 
@@ -524,6 +524,9 @@ module Chessclub
       # review branch) would be the last one ever.
       screen.request_frames if @preheat.try(&.running?)
       settle_after_resize(screen)
+      # And keep waking: a window dragged to a new size while nothing
+      # animates would otherwise go on showing the layout of the old one
+      # until some other event asks for a frame.
     end
 
     # A window dragged to a new size gets its frames from the toolkit's
@@ -539,7 +542,13 @@ module Chessclub
       elsif @settle > 0
         @settle -= 1
       end
-      screen.request_frames if @settle > 0
+      return unless @settle > 0
+
+      # A few frames of the ordinary loop, with a timer to be sure they
+      # come: a compositor that delivers its last size change quietly
+      # would otherwise leave the old size's layout on screen.
+      screen.request_frames
+      screen.request_wakeup(0.25_f32)
     end
 
     # The practice game's share of the frame: leaving it, or handing the
@@ -674,7 +683,7 @@ module Chessclub
         @practice = nil
         @trends.try(&.close)
         @trends = nil
-        @picker = Picker.new(@user, @source)
+        @picker = Picker.new(@user, @source, @pieces, @depth, @engine_preference)
       end
     end
   end

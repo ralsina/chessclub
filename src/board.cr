@@ -256,13 +256,14 @@ module Chessclub
     end
 
     # Draws the board in a canvas of `size` by `size` points and returns the
-    # square clicked this frame, if any.
-    def draw(screen : Cui::Frame, size : Int32 = 640) : Square?
+    # square clicked this frame, if any. Several boards on one screen
+    # each need an `id` of their own.
+    def draw(screen : Cui::Frame, size : Int32 = 640, id : String = "board") : Square?
       paint = ->(ui : Pointer(Void), rect : LibCui::Rect, user : Void*) {
         board = Box(Board).unbox(user)
         board.paint(ui, rect)
       }
-      result = screen.canvas("board", size, size, paint, Box.box(self))
+      result = screen.canvas(id, size, size, paint, Box.box(self))
       return unless result.clicked != 0
 
       square_at(result.mouse.x, result.mouse.y, result.rect.w, result.rect.h)
