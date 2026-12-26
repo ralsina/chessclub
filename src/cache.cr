@@ -117,7 +117,9 @@ module Chessclub
     # made from: the model, the language, the engine and depth, and the
     # verdict-cache key of every game in the batch.
     module TrendsCache
-      VERSION = 1
+      # Bumped when the digest or the coach's instructions change: the
+      # narrative cached under the old ones would be replayed otherwise.
+      VERSION = 2
 
       def self.dir : String
         File.join(AnalysisCache.dir, "trends")

@@ -192,10 +192,14 @@ module Chessclub
       @panel.input_hint = Lang.t("Ask about your games…")
     end
 
-    # The balloon carries the coach's reading once it has written it.
+    # The balloon carries the report in one line; the coach's reading
+    # lives in the conversation below, once it has written it.
     private def balloon_text : CoachPanel::Entry?
-      narrative = @narrative
-      return {narrative, true} if narrative
+      if report = @report
+        blunders = report.labels.fetch(Label::Blunder, 0)
+        return {Lang.t("%{games} games · %{w}W %{d}D %{l}L · %{blunders} blunders", games: report.games,
+          w: report.wins, d: report.draws, l: report.losses, blunders: blunders), false}
+      end
 
       @coach ? nil : {Lang.t("Turn the coach on to get its reading of these games."), false}
     end

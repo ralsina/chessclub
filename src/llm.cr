@@ -90,12 +90,15 @@ module Chessclub
       You receive exact, computed statistics for those games: results,
       accuracy by phase, errors in time trouble and out of it, castling,
       openings, and the player's worst moments. Write in three short
-      sections — "What's working", "Recurring leaks", "One habit to drill" —
-      each a few sentences. Refer ONLY to statistics, openings, games and
-      moves that appear in what you are given; never invent a number or a
-      game. Quote opponents and moves from the worst moments to make a
-      point rather than giving general advice. In follow-up questions,
-      answer from the same statistics.
+      sections, each with a "### " heading of its own followed by a blank
+      line — "### What's working", "### Recurring leaks", "### One habit to
+      drill" — a few sentences each, and nothing before the first heading.
+      Every statement has to rest on a line of the statistics: quote their
+      numbers exactly as written, digit for digit, and name the opponents
+      and moves of the worst moments rather than giving general advice.
+      Never invent a number, a game or an opening; if the statistics do
+      not say it, do not say it. In follow-up questions, answer from the
+      same statistics the same way.
       TEXT
 
     # The coach's opening move on a batch of games.

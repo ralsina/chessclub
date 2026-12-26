@@ -153,7 +153,7 @@ module Chessclub
       short = Game.load("[White \"ralsina\"]\n[Black \"Neo\"]\n[Result \"0-1\"]\n\n1. e4 e5 2. f4 *")
       games << short
       stats << Trends::Stats.of(3, TrendFixtures.summary("ralsina", "Neo", "0-1"), short,
-        TrendFixtures.verdicts(short), TrendFixtures::PLAYER)
+        TrendFixtures.verdicts(short, {3 => 500}), TrendFixtures::PLAYER)
 
       report = Trends::ReportBuilder.of(TrendFixtures::PLAYER, stats, games).should_not be_nil
 
@@ -167,8 +167,14 @@ module Chessclub
       report.openings.map(&.label).should contain("Black vs e4: Ruy Lopez")
       report.openings.find(&.label.starts_with?("Black")).try(&.games).should eq(1)
       report.worst.first?.try(&.game).should eq(1)
-      report.phases[Trends::Phase::Opening].moves.should eq(24)
+      # The opening's moves: the three judged games, and the short one's.
+      report.phases[Trends::Phase::Opening].moves.should eq(26)
       report.phases[Trends::Phase::Opening].accuracy.should_not be_nil
+      # The short game's blunder is still a blunder the player made: it
+      # counts everywhere but the accuracy averages, which leave it out.
+      report.labels.fetch(Label::Blunder, 0).should eq(2)
+      report.phases[Trends::Phase::Opening].blunders.should eq(2)
+      report.counted.should eq(3)
     end
 
     it "says nothing about time pressure when the clocks are mostly missing" do
@@ -190,6 +196,11 @@ module Chessclub
 
       digest = Trends::Digest.of(report, "stockfish", 10)
       digest.bytesize.should be <= Trends::DIGEST_MAX
+      # Accuracies are on a scale of a hundred already; rates are fractions.
+      accuracy = report.accuracy.should_not be_nil
+      digest.should contain("#{"%.1f" % accuracy}%")
+      digest.should contain("1 errors in 1 moves (100.0%) vs 0 errors in 7 calm moves (0.0%)")
+      digest.should contain("1 blunders")
       digest.should contain("Trends for @ralsina across 1 recent games")
       digest.should contain("Engine: stockfish depth 10.")
       digest.should contain("Time trouble: 1 errors in 1 moves")

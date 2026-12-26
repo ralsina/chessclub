@@ -150,6 +150,7 @@ module Chessclub
       "%{n} of %{total} games could not be judged."                                                     => "No se pudo juzgar %{n} de %{total} partidas.",
       "Unlabelled"                                                                                      => "Sin nombre",
       "Turn the coach on to get its reading of these games."                                            => "Activa el entrenador para tener su lectura de estas partidas.",
+      "%{games} games · %{w}W %{d}D %{l}L · %{blunders} blunders"                                       => "%{games} partidas · %{w}G %{d}T %{l}P · %{blunders} meteduras de pata",
     }
 
     PT = {
@@ -271,6 +272,7 @@ module Chessclub
       "%{n} of %{total} games could not be judged."                                                     => "Não foi possível avaliar %{n} de %{total} partidas.",
       "Unlabelled"                                                                                      => "Sem nome",
       "Turn the coach on to get its reading of these games."                                            => "Ative o treinador para ter a leitura dele destas partidas.",
+      "%{games} games · %{w}W %{d}D %{l}L · %{blunders} blunders"                                       => "%{games} partidas · %{w}V %{d}E %{l}D · %{blunders} erros graves",
     }
 
     FR = {
@@ -392,6 +394,7 @@ module Chessclub
       "%{n} of %{total} games could not be judged."                                                     => "%{n} parties sur %{total} n'ont pas pu être analysées.",
       "Unlabelled"                                                                                      => "Sans nom",
       "Turn the coach on to get its reading of these games."                                            => "Activez le coach pour avoir sa lecture de ces parties.",
+      "%{games} games · %{w}W %{d}D %{l}L · %{blunders} blunders"                                       => "%{games} parties · %{w}G %{d}N %{l}P · %{blunders} gaffes",
     }
 
     DE = {
@@ -513,6 +516,7 @@ module Chessclub
       "%{n} of %{total} games could not be judged."                                                     => "%{n} von %{total} Partien konnten nicht bewertet werden.",
       "Unlabelled"                                                                                      => "Ohne Name",
       "Turn the coach on to get its reading of these games."                                            => "Schalte den Trainer ein, um seine Lesart dieser Partien zu bekommen.",
+      "%{games} games · %{w}W %{d}D %{l}L · %{blunders} blunders"                                       => "%{games} Partien · %{w}S %{d}R %{l}N · %{blunders} Patzer",
     }
 
     DICTIONARIES = {"es" => ES, "pt" => PT, "fr" => FR, "de" => DE}

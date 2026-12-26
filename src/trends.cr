@@ -318,11 +318,15 @@ module Chessclub
       property inaccuracies = 0
       property misses = 0
       # The accuracies of every move counted, added up: the mean is this
-      # over the moves, so a long game weighs more than a short one.
+      # over the counted moves, so a long game weighs more than a short
+      # one. A game too short to judge leaves its errors in the counts
+      # and its accuracy out.
       property points = 0.0
+      property counted = 0
 
       def take(label : Label, accuracy : Float64) : Nil
         @moves += 1
+        @counted += 1
         @points += accuracy
         case label
         when .blunder?    then @blunders += 1
@@ -332,11 +336,15 @@ module Chessclub
         end
       end
 
-      # Another game's phase, already counted: its mean accuracy stands
-      # for each of its moves.
-      def merge(stats : PhaseStats) : Nil
+      # Another game's phase, already counted: its errors count, and its
+      # mean accuracy stands for each of its moves — unless the game is
+      # too short to judge (`counted` false), when only the errors do.
+      def merge(stats : PhaseStats, counted : Bool) : Nil
         @moves += stats.moves
-        @points += (stats.accuracy || 0.0) * stats.moves
+        if counted && (accuracy = stats.accuracy)
+          @counted += stats.moves
+          @points += accuracy * stats.moves
+        end
         @blunders += stats.blunders
         @mistakes += stats.mistakes
         @inaccuracies += stats.inaccuracies
@@ -344,7 +352,7 @@ module Chessclub
       end
 
       def stats : PhaseStats
-        accuracy = @moves.zero? ? nil : @points / @moves
+        accuracy = @counted.zero? ? nil : @points / @counted
         PhaseStats.new(@moves, accuracy, @blunders, @mistakes, @inaccuracies, @misses)
       end
     end
@@ -515,10 +523,11 @@ module Chessclub
           game = games[stat.index]?
           label = game ? Stats.bucket_name(stat, game) : (stat.opening || Lang.t("Unlabelled"))
           (buckets[label] ||= [] of GameStats) << stat
-          if stat.moves >= MIN_MOVES
-            stat.phases.each { |phase, phase_stats| phases[phase].merge(phase_stats) }
-            stat.labels.each { |name, count| labels[name] += count }
-          end
+          # Every game's errors are the player's; a short game only keeps
+          # its accuracy out of the averages.
+          judgeable = stat.moves >= MIN_MOVES
+          stat.phases.each { |phase, phase_stats| phases[phase].merge(phase_stats, judgeable) }
+          stat.labels.each { |name, count| labels[name] += count }
           trouble.trouble_moves += stat.trouble_moves
           trouble.trouble_errors += stat.trouble_errors
           trouble.calm_moves += stat.calm_moves
@@ -578,30 +587,35 @@ module Chessclub
           io << "Time classes: #{report.classes.to_a.sort_by { |_, count| -count }.map { |name, count| "#{count} #{name}" }.join(", ")}. "
           io << "Engine: #{engine} depth #{depth}.\n"
           io << "Overall: #{report.wins}W / #{report.draws}D / #{report.losses}L"
-          io << " | avg accuracy #{pct(report.accuracy)}" if report.accuracy
-          io << " (White: #{pct(report.white_accuracy)}, Black: #{pct(report.black_accuracy)})" if report.white_accuracy && report.black_accuracy
+          io << " | avg accuracy #{score(report.accuracy)}" if report.accuracy
+          io << " (White: #{score(report.white_accuracy)}, Black: #{score(report.black_accuracy)})" if report.white_accuracy && report.black_accuracy
           io << "\n"
-          io << "Errors (player only): #{report.labels.fetch(Label::Blunder, 0)} blunders, "
+          io << "Errors, every game (player only): #{report.labels.fetch(Label::Blunder, 0)} blunders, "
           io << "#{report.labels.fetch(Label::Mistake, 0)} mistakes, #{report.labels.fetch(Label::Miss, 0)} misses, "
-          io << "#{report.labels.fetch(Label::Inaccuracy, 0)} inaccuracies\n"
+          io << "#{report.labels.fetch(Label::Inaccuracy, 0)} inaccuracies, #{report.labels.fetch(Label::Great, 0)} great moves. "
+          io << "Accuracies leave out games under #{MIN_MOVES} of the player's moves.\n"
           io << "By phase:\n"
           {Phase::Opening => "Opening (first 10 moves)", Phase::Middlegame => "Middlegame", Phase::Endgame => "Endgame"}.each do |phase, name|
             stats = report.phases[phase]
-            io << "- #{name}: #{pct(stats.accuracy)} acc, #{stats.blunders} blunders, #{stats.mistakes} mistakes, #{stats.misses} misses\n"
+            io << "- #{name}: #{score(stats.accuracy)} acc, #{stats.blunders} blunders, #{stats.mistakes} mistakes, #{stats.misses} misses\n"
           end
           if pressure = report.pressure
             io << "Time trouble: #{pressure.trouble_errors} errors in #{pressure.trouble_moves} moves (#{pct(pressure.trouble_rate)}) "
             io << "vs #{pressure.calm_errors} errors in #{pressure.calm_moves} calm moves (#{pct(pressure.calm_rate)})\n"
           end
-          io << "Castling: never castled in #{report.uncastled_losses} of #{report.uncastled_of} losses (games lasting more than 12 moves).\n"
+          if report.uncastled_of.zero?
+            io << "Castling: no losses lasting more than 12 moves to judge it by.\n"
+          else
+            io << "Castling: never castled in #{report.uncastled_losses} of #{report.uncastled_of} losses lasting more than 12 moves.\n"
+          end
           io << "Openings:\n"
           report.openings.first(6).each do |bucket|
-            io << "- #{bucket.label} (#{bucket.games} games): #{bucket.wins}W-#{bucket.draws}D-#{bucket.losses}L, #{pct(bucket.accuracy)} acc, #{bucket.blunders} blunders\n"
+            io << "- #{bucket.label} (#{bucket.games} #{bucket.games == 1 ? "game" : "games"}): #{bucket.wins}W-#{bucket.draws}D-#{bucket.losses}L, #{score(bucket.accuracy)} acc, #{bucket.blunders} blunders\n"
           end
           io << "Worst moments:\n"
           report.worst.first(6).each_with_index do |moment, index|
             io << "#{index + 1}. #{moment.played_at} vs #{moment.opponent} (#{moment.side}, move #{(moment.ply + 1) // 2}, #{moment.san}: #{moment.label.label_name}, "
-            io << "-#{"%.1f" % moment.loss}, best: #{moment.best_san || "?"}, #{moment.phase.to_s.downcase}, "
+            io << "losing #{"%.1f" % moment.loss} pawns, best: #{moment.best_san || "?"}, #{moment.phase.to_s.downcase}, "
             clock = moment.clock_left
             io << (clock ? "#{"%.0f" % clock}s left" : "no clock") << ")\n"
           end
@@ -620,6 +634,12 @@ module Chessclub
         text.byte_slice(0, cut)
       end
 
+      # An accuracy on its scale of a hundred.
+      private def score(value : Float64?) : String
+        value ? "#{"%.1f" % value}%" : "n/a"
+      end
+
+      # A rate, a fraction of one.
       private def pct(value : Float64?) : String
         value ? "#{"%.1f" % (value * 100)}%" : "n/a"
       end

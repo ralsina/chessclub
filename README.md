@@ -39,6 +39,17 @@ one window. The layout follows the window, from wide to tall-and-narrow:
   it wants is not there. Step through the moves for its remarks, or ask it
   anything in the chat.
 
+- **Trends over your last games** — the **Trends** button on the games
+  list judges your last 5, 10 or 20 games (all classes or one) with the
+  same engine and cache as a single review, and shows what they add up
+  to: the score, accuracy by colour and by phase, blunders and mistakes,
+  errors in time trouble against errors with time to spare, castling in
+  the games you lost, how each opening treats you, and your worst
+  moments — click one to open that game on that move. The coach then
+  reads the same numbers and tells you what is working, what leaks
+  again and again, and the one habit to drill, and answers questions
+  about them.
+
 ![Picking one of your latest games](docs/picker.png)
 
 Settings — your username, which site the games come from, and the
@@ -53,6 +64,22 @@ text, **Fraunces** for the app's name, **IBM Plex Mono** for the data
 the SIL Open Font License and ride inside the binary, so no font
 installation is ever needed; the built-in fallbacks supply the chess
 marks and arrows the latin subsets lack.
+
+## Trends
+
+![The trends view over the sample games](docs/trends.png)
+
+The numbers need no coach and no network: they are computed from the
+engine's verdicts on your own moves, so a batch of games that were
+reviewed before is judged again in seconds. Games with fewer than six of
+your moves count in the score and in the errors but stay out of the
+accuracy averages; the time-pressure card only appears when most of the
+games carry clocks.
+
+The coach's reading is cached the same way the verdicts are — by model,
+language, engine and the games — so opening the same batch again shows
+it at once. `--trends-demo` opens the view over ten sample games, to
+see it without fetching anything (`--no-coach` to skip the reading).
 
 ## The coach
 
