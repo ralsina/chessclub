@@ -14,11 +14,17 @@ module Chessclub
     class Error < Exception
     end
 
-    # The body of a GET, or an Error that says what went wrong.
+    # The body of a GET, or an Error that says what went wrong. One
+    # retry, a second later: chess.com's edge sometimes answers 404 or
+    # 403 to an address it listed itself a moment before.
     private def self.fetch(url : String) : String
       response = HTTP::Client.get(url, headers: HTTP::Headers{"User-Agent" => USER_AGENT})
       unless response.success?
-        raise Error.new("HTTP #{response.status_code} from #{url}")
+        sleep 1.seconds
+        response = HTTP::Client.get(url, headers: HTTP::Headers{"User-Agent" => USER_AGENT})
+        unless response.success?
+          raise Error.new("HTTP #{response.status_code} from #{url}")
+        end
       end
 
       response.body
@@ -69,8 +75,15 @@ module Chessclub
       newest = archives(username).last(months)
       raise Error.new("the player has no games yet") if newest.empty?
 
+      # A month the API listed can still answer 404: an archive it
+      # knows of but does not serve. The other months' games are still
+      # worth listing, so that one is skipped.
       select_latest(newest.flat_map do |archive|
         month_games(fetch(archive))
+      rescue ex : Error
+        raise ex unless ex.message.to_s.includes?("HTTP 404")
+
+        [] of Summary
       end, limit)
     end
 
