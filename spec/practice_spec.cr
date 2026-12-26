@@ -16,13 +16,13 @@ module Chessclub
     end
 
     def self.drive(sut : PracticeScreen) : Nil
-      500.times do
+      5000.times do
         sut.take_engine_turn
-        break unless sut.thinking?
+        break unless sut.waiting?
 
         sleep 1.millisecond
       end
-      sut.thinking?.should be_false
+      sut.waiting?.should be_false
     end
 
     def self.click(sut : PracticeScreen, from : String, to : String) : Nil

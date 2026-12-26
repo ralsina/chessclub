@@ -26,6 +26,10 @@ module Chessclub
       end
     end
 
+    # The engine's answer never lands faster than this, so its move
+    # reads as a move and not as a flicker.
+    MOVE_DELAY = 0.5.seconds
+
     MOVES_WIDTH  = 320
     MOVES_HEIGHT = 380
     # Every second row of the scoresheet, barely tinted.
@@ -38,6 +42,9 @@ module Chessclub
     @eval_visible : Bool = true
     # The checkbox edits this in place through a pointer.
     @eval_flag : Bool = true
+    # The checkbox keeps its label node across frames: the string must
+    # outlive them, or the collector reclaims it under the C layer.
+    @eval_label : String = Lang.t("Strength bar")
     @selected : Square? = nil
     @engine : EngineBase? = nil
     @thinking : Bool = false
@@ -45,6 +52,11 @@ module Chessclub
     @over : String? = nil
     @review_pgn : String? = nil
     @eval_bar : EvalBar = EvalBar.new
+    # The engine's answer, held until the delay has passed, and the
+    # piece gliding onto its square while the frames keep coming.
+    @held : Evaluation? = nil
+    @held_at : Time::Instant? = nil
+    @flight : Flight? = nil
 
     def initialize(@pieces : PieceSet, @depth : Int32, @engine_preference : String, @user : String)
       @game = fresh_game
@@ -54,6 +66,8 @@ module Chessclub
     def frame(screen : Cui::Frame) : Symbol
       Fonts.install_once(screen)
       drive_engine(screen)
+      # Delays and glides need frames even when nothing else asks.
+      screen.request_frames if @thinking || @held || @flight
 
       back = false
       viewport = screen.viewport_size
@@ -91,6 +105,11 @@ module Chessclub
       @thinking
     end
 
+    # The engine owes a move: thinking, or holding one for the delay.
+    def waiting? : Bool
+      @thinking || !@held.nil?
+    end
+
     # Take the given colour and start over.
     def play_as(side : Side) : Nil
       @my_side = side
@@ -114,6 +133,9 @@ module Chessclub
 
     private def new_game : Nil
       @thinking = false
+      @held = nil
+      @held_at = nil
+      @flight = nil
       @selected = nil
       @over = nil
       @game = fresh_game
@@ -133,7 +155,9 @@ module Chessclub
       position = @game.position
       if from = @selected
         if move = position.move(from, square)
+          glide_last
           @game.play(move)
+          glide_last
           @selected = nil
           check_over
           start_engine_turn unless @over
@@ -146,9 +170,10 @@ module Chessclub
     end
 
     def undo : Nil
-      return if @thinking || @over || @game.ply < 2
+      return if @thinking || @held || @over || @game.ply < 2
 
       2.times { @game.back }
+      glide_back
       @selected = nil
     end
 
@@ -203,24 +228,40 @@ module Chessclub
     end
 
     def take_engine_turn : Nil
+      apply_held_answer
       engine = @engine
       return unless engine && @thinking
 
       if evaluation = engine.poll
+        # Hold the answer for the delay before playing it.
         @thinking = false
-        @eval_bar.show(evaluation.score)
-        # A real engine names legal moves for its own side; a line that
-        # is not playable is skipped, and an answer with none left ends
-        # the game rather than looping on it.
-        line = evaluation.lines.find { |candidate| @game.position.from_uci(candidate.move) }
-        if move = line.try { |playable| @game.position.from_uci(playable.move) }
-          @game.play(move)
-          check_over
-        elsif !@over
-          @over = Lang.t("The engine has no move.")
-        end
-        start_engine_turn unless @over || @game.position.side_to_move == @my_side
+        @held = evaluation
+        @held_at = Time.instant
       end
+    end
+
+    # Plays a held answer, once the delay has let it read as a move.
+    private def apply_held_answer : Nil
+      evaluation = @held || return
+      held_at = @held_at || return
+      return if (Time.instant - held_at) < MOVE_DELAY
+
+      @held = nil
+      @held_at = nil
+      @eval_bar.show(evaluation.score)
+      # A real engine names legal moves for its own side; a line that
+      # is not playable is skipped, and an answer with none left ends
+      # the game rather than looping on it.
+      line = evaluation.lines.find { |candidate| @game.position.from_uci(candidate.move) }
+      if move = line.try { |playable| @game.position.from_uci(playable.move) }
+        glide_last
+        @game.play(move)
+        glide_last
+        check_over
+      elsif !@over
+        @over = Lang.t("The engine has no move.")
+      end
+      start_engine_turn unless @over || @game.position.side_to_move == @my_side
     end
 
     # ------------------------------------------------------------------
@@ -236,11 +277,33 @@ module Chessclub
       end
     end
 
+    # The played move glides onto its square; backwards for an undo.
+    private def glide_last(backwards : Bool = false) : Nil
+      @flight = nil
+      ply = @game.ply
+      return unless ply > 0
+
+      move = @game.move_at(backwards ? ply + 1 : ply) || return
+      piece = @game.position.piece_on(move.to) || return
+      captured = move.captured.try { |kind| Piece.new(piece.side.opposite, kind) }
+      @flight = Flight.new(move, piece, backwards ? nil : captured, backwards, Time.instant)
+    end
+
+    private def glide_back : Nil
+      return if @game.ply.zero?
+
+      @flight = nil
+      move = @game.move_at(@game.ply + 1) || return
+      piece = Piece.new(@game.position.piece_on(move.from).try(&.side) || @my_side, move.piece)
+      @flight = Flight.new(move, piece, nil, true, Time.instant)
+    end
+
     private def draw_board(screen : Cui::Frame, size : Int32) : Square?
       position = @game.position
       board = Board.new(position.fen)
       board.piece_set = @pieces
       board.flipped = @my_side.black?
+      board.flight = @flight
       board.last_move = @game.last_move.try { |move| {move.from, move.to} }
       if from = @selected
         board.selected = from
@@ -294,8 +357,10 @@ module Chessclub
         pick_difficulty(screen)
         pick_colour(screen)
       end
-      screen.checkbox(Lang.t("Strength bar"), pointerof(@eval_flag))
-      @eval_visible = @eval_flag
+      # A checkbox node from the C layer crashes here; a state-shown
+      # button says the same thing and never does.
+      @eval_visible = !@eval_visible if screen.button(@eval_label,
+                                          variant: @eval_visible ? LibCui::ButtonVariant::Primary : LibCui::ButtonVariant::Ghost)
     end
 
     private def pick_difficulty(screen : Cui::Frame) : Nil
