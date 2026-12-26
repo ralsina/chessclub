@@ -96,6 +96,11 @@ module Chessclub
     # enough of a shape to have one.
     @openings : Openings::Lookup? = nil
     @opening_label : String? = nil
+    # The pieces each side has taken, and by how much material the
+    # leader is ahead.
+    @captured_w : CapturedRow
+    @captured_b : CapturedRow
+    @material_lead : Int32 = 0
     # The opponent's voice, when an endpoint is configured: the coach
     # with the club player's instructions on, and its place on screen.
     @coach_config : Coach::Config?
@@ -112,6 +117,8 @@ module Chessclub
       @mark = PieceMark.new(pieces, Piece.from_fen('N'))
       @game = fresh_game
       @panel = CoachPanel.new(nil)
+      @captured_w = CapturedRow.new(pieces, Side::White)
+      @captured_b = CapturedRow.new(pieces, Side::Black)
       if @coach_config
         @panel.placeholder_title = Lang.t("Your opponent is waiting to speak.")
         @panel.placeholder_body = Lang.t("It plays the other side — ask why it played what it did, or what it thinks of your position.")
@@ -521,7 +528,7 @@ module Chessclub
     private def draw_layout(screen : Cui::Frame, viewport : LibCui::Vec2) : Nil
       # The board and the moves, on the board's own measure when there is
       # no one talking beside them.
-      board = (viewport.y - 240).clamp(280, 640).to_i
+      board = (viewport.y - 274).clamp(280, 640).to_i
       moves_h = MOVES_HEIGHT
       coach_h = 0
       wide = @coach_config && viewport.x >= WIDE_WINDOW
@@ -531,7 +538,7 @@ module Chessclub
           coach_h = {250, (available * 0.48).to_i}.max
           available -= coach_h + 16
         end
-        board = (available - 24).clamp(280, 640).to_i
+        board = (available - 58).clamp(280, 640).to_i
         moves_h = (available - 24 - 110).clamp(120, MOVES_HEIGHT).to_i
       end
 
@@ -555,13 +562,56 @@ module Chessclub
     end
 
     private def draw_board_card(screen : Cui::Frame, board_size : Int32) : Nil
+      update_captured
       screen.card(pad: 12) do
-        screen.row(gap: 8) do
-          @eval_bar.draw(screen, board_size) if @eval_visible
-          area = draw_board(screen, board_size)
-          click(area) if area
+        screen.column(gap: 6) do
+          screen.row(gap: 8) do
+            @eval_bar.draw(screen, board_size) if @eval_visible
+            area = draw_board(screen, board_size)
+            click(area) if area
+          end
+          draw_captured(screen, board_size)
         end
       end
+    end
+
+    # Who has taken what, as on the review's board: the leader shows the
+    # difference.
+    private def draw_captured(screen : Cui::Frame, board_size : Int32) : Nil
+      screen.row(gap: 8) do
+        if @captured_w.kinds.present?
+          @captured_w.draw(screen, CapturedRow.size_for(@captured_w.kinds.size, board_size + 12, @material_lead.positive?))
+          if @material_lead.positive?
+            screen.text("+#{@material_lead}", nowrap: true, font: LibCui::Font::Mono,
+              color: screen.token_color(LibCui::Token::TextSecondary))
+          end
+        end
+        screen.spacer
+        if @captured_b.kinds.present?
+          if @material_lead.negative?
+            screen.text("+#{-@material_lead}", nowrap: true, font: LibCui::Font::Mono,
+              color: screen.token_color(LibCui::Token::TextSecondary))
+          end
+          @captured_b.draw(screen, CapturedRow.size_for(@captured_b.kinds.size, board_size + 12, @material_lead.negative?))
+        end
+      end
+    end
+
+    # What has been captured by the position on the board.
+    private def update_captured : Nil
+      by_white = [] of Kind
+      by_black = [] of Kind
+      (1..@game.ply).each do |ply|
+        move = @game.move_at(ply) || next
+        captured = move.captured || next
+        (ply.odd? == @game.white_moves_first? ? by_white : by_black) << captured
+      end
+      by_white.sort_by! { |kind| Review::PIECE_VALUES[kind] }
+      by_black.sort_by! { |kind| Review::PIECE_VALUES[kind] }
+      @captured_w.kinds = by_white
+      @captured_b.kinds = by_black
+      @material_lead = by_white.sum { |kind| Review::PIECE_VALUES[kind] } -
+                       by_black.sum { |kind| Review::PIECE_VALUES[kind] }
     end
 
     # The played move glides onto its square; backwards for an undo.
