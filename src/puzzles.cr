@@ -1,0 +1,355 @@
+require "./cui"
+require "./board"
+require "./game"
+require "./engine"
+require "./cache"
+require "./trends"
+require "./llm"
+require "./coach_panel"
+require "./lang"
+require "./fonts"
+
+module Chessclub
+  # Revenge Mode: the player's own blunders, out of the verdicts cache,
+  # as puzzles — find the better move you missed.
+  module Puzzles
+    # One puzzle: a position where the player's move cost them, the
+    # engine's answer, and everything the coach needs to talk about it.
+    record Puzzle, game : Game, ply : Int32, fen : String, played_san : String,
+      best : Move?, best_san : String?, label : Label, loss : Float64,
+      verdicts : Hash(Int32, Verdict), judgements : Hash(Int32, Judgement),
+      opponent : String, played_at : String, side : Side
+
+    # The puzzles in the given games: every own-move blunder or mistake
+    # whose verdicts are cached, worst first. Games without cached
+    # verdicts cost nothing and are skipped silently.
+    def self.of(summaries : Array(Summary), user : String, engine_preference : String,
+                depth : Int32) : Array(Puzzle)
+      fingerprint = Trends::Identity.of(engine_preference).try(&.fingerprint) || return [] of Puzzle
+
+      puzzles = [] of Puzzle
+      summaries.each do |summary|
+        game = Game.load(summary.pgn)
+        verdicts = VerdictsCache.load(VerdictsCache.key(fingerprint, depth, game), game) || next
+        side = summary.side_of(user) == :white ? Side::White : Side::Black
+        white_first = game.white_moves_first?
+        judgements = Review.of(game, verdicts)
+        opponent = summary.opponent_of(user)
+
+        (1..game.size).each do |ply|
+          next unless Review.mover_of(ply, white_first) == side
+          judgement = judgements[ply]? || next
+          next unless judgement.label.in?(Label::Mistake, Label::Blunder)
+          next unless judgement.best && judgement.best_san
+
+          game.goto(ply - 1)
+          puzzles << Puzzle.new(game, ply, game.position.fen,
+            game.moves[ply - 1], judgement.best, judgement.best_san, judgement.label,
+            judgement.loss, verdicts, judgements, opponent, summary.played_at, side)
+        end
+      rescue
+        # A game that will not load is as good as absent.
+        next
+      end
+      puzzles.sort_by! { |puzzle| -puzzle.loss }
+    end
+  end
+
+  # The puzzle screen: the position on the review's own board, the
+  # player's attempt checked against what the best kept, hints from a
+  # mark to the coach's word.
+  class PuzzlesScreen
+    # A solve: the attempt keeps within half a pawn of what the best
+    # move kept. Mates weigh ~20 pawns, so mating solves and being
+    # mated never does.
+    SOLVE_MARGIN = 0.5
+
+    COLUMN_WIDTH = 320
+    COACH_HEIGHT = 280
+
+    @panel : CoachPanel
+    @puzzles : Array(Puzzles::Puzzle)
+    @index : Int32 = 0
+    @solved : Array(Bool)
+    @puzzle_game : Game
+    @selected : Square? = nil
+    @engine : EngineBase? = nil
+    @thinking : Bool = false
+    @attempt_move : Move? = nil
+    @hint_stage : Int32 = 0
+    @coach : Coach? = nil
+    @flight : Flight? = nil
+    @review_game : Game? = nil
+    @last_note : String? = nil
+
+    def initialize(summaries : Array(Summary), @pieces : PieceSet, @depth : Int32,
+                   @engine_preference : String, @user : String, @coach_config : Coach::Config?)
+      @puzzles = Puzzles.of(summaries, @user, @engine_preference, @depth)
+      @solved = Array.new(@puzzles.size, false)
+      @panel = CoachPanel.new(nil, Lang.t("no endpoint configured"))
+      @puzzle_game = fresh_game
+    end
+
+    # Draws the screen. :back when the player asked to leave.
+    def frame(screen : Cui::Frame) : Symbol
+      Fonts.install_once(screen)
+      drive_attempt(screen)
+      # A hint's mark and the coach's answer both need frames the idle
+      # screen would never ask for.
+      screen.request_frames if @thinking || @flight || (!solved? && @hint_stage >= 1) ||
+                               @coach.try(&.thinking?)
+
+      back = false
+      viewport = screen.viewport_size
+      board = (viewport.y - 240).clamp(280, 640).to_i
+      screen.row(pad: 20, gap: 16) do
+        draw_board_card(screen, board)
+        screen.fixed_box(LibCui::Dir::Column, COLUMN_WIDTH, gap: 12) do
+          draw_status(screen)
+          draw_controls(screen)
+          @panel.draw(screen, COLUMN_WIDTH, COACH_HEIGHT, false) if @coach
+        end
+      end
+      @panel.draw_copy_dialog(screen)
+
+      back || screen.key_pressed?(LibCui::Key::Escape) ? :back : :stay
+    end
+
+    def close : Nil
+      @engine.try(&.close)
+      @engine = nil
+    end
+
+    # The current puzzle's game, once, for its ordinary review.
+    def take_review_game : Game?
+      asked = @review_game
+      @review_game = nil
+      asked
+    end
+
+    private def puzzle : Puzzles::Puzzle?
+      @puzzles[@index]?
+    end
+
+    private def solved? : Bool
+      @index < @solved.size && @solved[@index]
+    end
+
+    # ------------------------------------------------------------------
+    # The attempt
+
+    private def fresh_game : Game
+      game = Game.new(start_fen: puzzle.try(&.fen) || Position::START)
+      if puzzle = @puzzles[@index]?
+        game.headers["White"] = puzzle.side.white? ? @user : puzzle.opponent
+        game.headers["Black"] = puzzle.side.black? ? @user : puzzle.opponent
+      end
+      game
+    end
+
+    private def click(square : Square) : Nil
+      return if solved? || @thinking
+
+      position = @puzzle_game.position
+      if from = @selected
+        if move = position.move(from, square)
+          attempt(move)
+          @selected = nil
+          return
+        end
+      end
+
+      piece = position.piece_on(square)
+      @selected = piece && piece.side == position.side_to_move ? square : nil
+    end
+
+    private def attempt(move : Move) : Nil
+      @attempt_move = move
+      @puzzle_game.play(move)
+      glide_last
+      engine = @engine
+      unless engine
+        begin
+          engine = EngineBase.build(@engine_preference)
+        rescue ex : Engine::Error
+          @attempt_move = nil
+          @puzzle_game = fresh_game
+          @last_note = ex.message
+          return
+        end
+        @engine = engine
+      end
+      @thinking = true
+      engine.evaluate(@puzzle_game.position.fen, @depth.clamp(1, engine.max_depth))
+    end
+
+    private def drive_attempt(screen : Cui::Frame) : Nil
+      engine = @engine
+      return unless engine && @thinking
+
+      screen.request_frames
+      if evaluation = engine.poll
+        @thinking = false
+        judge_attempt(evaluation)
+      end
+    end
+
+    private def judge_attempt(evaluation : Evaluation) : Nil
+      puzzle = @puzzles[@index]?
+      @attempt_move = nil
+      return unless puzzle
+
+      expected = puzzle.verdicts[puzzle.ply - 1]?.try(&.score.for(puzzle.side).pawns) || 0.0
+      achieved = evaluation.score.for(puzzle.side).pawns
+      if achieved + SOLVE_MARGIN >= expected
+        @solved[@index] = true
+        @flight = nil
+        @last_note = Lang.t("Solved! You played %{played}; the engine preferred %{best}.",
+          played: puzzle.played_san, best: puzzle.best_san || "?")
+      else
+        # Wrong: the position comes back, the attempt's cost stays.
+        @puzzle_game = fresh_game
+        @selected = nil
+        @flight = nil
+        @last_note = Lang.t("Not yet — that loses %{loss}. Try again.",
+          loss: "%.1f" % (expected - achieved))
+      end
+    end
+
+    # ------------------------------------------------------------------
+    # Hints and navigation
+
+    private def hint : Nil
+      return if solved?
+
+      @hint_stage += 1 if @hint_stage < 2
+      ask_coach if @hint_stage == 2
+    end
+
+    # The coach's word about the position, on the second hint.
+    private def ask_coach : Nil
+      puzzle = @puzzles[@index]?
+      config = @coach_config
+      return unless puzzle && config
+
+      unless @coach
+        @coach = Coach.new(config) { coach_context(puzzle) }
+        @panel.coach = @coach
+      end
+      @coach.try(&.seed(Coach::HINT_QUESTION, coach_context(puzzle)))
+      @panel.follow!
+    end
+
+    private def coach_context(puzzle : Puzzles::Puzzle) : String
+      CoachContext.of(puzzle.game, puzzle.verdicts, puzzle.judgements, puzzle.ply,
+        {} of Int32 => String, @user.presence)
+    end
+
+    private def goto_puzzle(steps : Int32) : Nil
+      @index = (@index + steps).clamp(0, @puzzles.size - 1)
+      @hint_stage = 0
+      @selected = nil
+      @flight = nil
+      @puzzle_game = fresh_game
+      @last_note = nil
+      # A new puzzle is a new conversation.
+      @coach = nil
+      @panel.coach = nil
+    end
+
+    private def reveal : Nil
+      puzzle = @puzzles[@index]? || return
+
+      @hint_stage = 2
+      @last_note = Lang.t("You played %{played}; the engine preferred %{best}.",
+        played: puzzle.played_san, best: puzzle.best_san || "?")
+      ask_coach
+    end
+
+    # ------------------------------------------------------------------
+    # The drawing
+
+    private def draw_board_card(screen : Cui::Frame, board_size : Int32) : Nil
+      screen.card(pad: 12) do
+        area = draw_board(screen, board_size)
+        click(area) if area
+      end
+    end
+
+    private def draw_board(screen : Cui::Frame, size : Int32) : Square?
+      position = @puzzle_game.position
+      board = Board.new(position.fen)
+      board.piece_set = @pieces
+      board.flipped = puzzle.try(&.side.black?) || false
+      board.flight = @flight
+      if hint_mark = hint_mark_for
+        board.hint = hint_mark
+      end
+      if from = @selected
+        board.selected = from
+        board.marks = position.legal_moves.select { |move| move.from == from }.map(&.to)
+      end
+      board.draw(screen, size)
+    end
+
+    # Hint stage 1 marks the piece to move; stage 2 points at the square.
+    private def hint_mark_for : Tuple(Square, Square)?
+      puzzle = @puzzles[@index]?
+      return if solved?
+
+      best = puzzle.try(&.best) || return
+      return unless @hint_stage >= 1
+
+      @hint_stage == 1 ? {best.from, best.from} : {best.from, best.to}
+    end
+
+    private def draw_status(screen : Cui::Frame) : Nil
+      if @puzzles.empty?
+        screen.text(Lang.t("No cached puzzles — review a game first."), font: LibCui::Font::Mono)
+        return
+      end
+      if puzzle = @puzzles[@index]?
+        screen.text(Lang.t("Puzzle %{n} of %{m}", n: @index + 1, m: @puzzles.size),
+          font: LibCui::Font::Mono)
+        screen.text(Lang.t("Your %{label} as %{colour} — find the better move.",
+          label: puzzle.label.label_name,
+          colour: puzzle.side.white? ? Lang.t("White") : Lang.t("Black")),
+          color: screen.token_color(LibCui::Token::TextSecondary))
+      end
+      if note = @last_note
+        screen.text(note, color: screen.token_color(LibCui::Token::TextSecondary))
+      end
+      screen.text(Lang.t("solved %{k} of %{m}", k: @solved.count { |done| done }, m: @puzzles.size),
+        size: 12, color: screen.token_color(LibCui::Token::TextMuted))
+    end
+
+    private def draw_controls(screen : Cui::Frame) : Nil
+      screen.row(gap: 8) do
+        if screen.icon_button(Cui::CUI_ICON_CHEVRON_LEFT, Lang.t("Previous puzzle"), disabled: @index.zero?)
+          goto_puzzle(-1)
+        end
+        if screen.icon_button(Cui::CUI_ICON_CHEVRON_RIGHT, Lang.t("Next puzzle"), disabled: @index >= @puzzles.size - 1)
+          goto_puzzle(1)
+        end
+        hint if screen.button(Lang.t("Hint"), disabled: solved? || @puzzles.empty?)
+        reveal if screen.button(Lang.t("Show solution"), disabled: @puzzles.empty?)
+      end
+      screen.row(gap: 8) do
+        reveal if screen.button(Lang.t("Skip"), disabled: @puzzles.empty?)
+        @review_game = puzzle.try(&.game) if screen.button(Lang.t("Review this game"), disabled: @puzzles.empty?)
+      end
+    end
+
+    # The played move glides onto its square.
+    private def glide_last : Nil
+      @flight = nil
+      ply = @puzzle_game.ply
+      return unless ply > 0
+
+      move = @puzzle_game.move_at(ply) || return
+      piece = @puzzle_game.position.piece_on(move.to) || return
+      captured = move.captured.try { |kind| Piece.new(piece.side.opposite, kind) }
+      @flight = Flight.new(move, piece, captured, false, Time.instant)
+    end
+  end
+end

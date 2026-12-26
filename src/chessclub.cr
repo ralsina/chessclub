@@ -18,6 +18,7 @@ require "./coach_panel"
 require "./trends_screen"
 require "./preheat"
 require "./practice"
+require "./puzzles"
 require "./picker"
 
 # Chessclub: a chess board with your games on it, to step through them.
@@ -471,6 +472,8 @@ module Chessclub
     @preheat : Trends::Batch? = nil
     # A game of their own against the engine.
     @practice : PracticeScreen? = nil
+    # Their own blunders, as puzzles.
+    @puzzles : PuzzlesScreen? = nil
 
     def initialize(@user : String, @pieces : PieceSet, @depth : Int32, @coach : Coach::Config?,
                    @source : String = "chesscom", @pieces_name : String = PieceSet::BUNDLED,
@@ -504,6 +507,8 @@ module Chessclub
         end
       elsif practice = @practice
         drive_practice(screen, practice)
+      elsif puzzles = @puzzles
+        drive_puzzles(screen, puzzles)
       elsif picker = @picker
         drive_picker(screen, picker)
       end
@@ -526,6 +531,18 @@ module Chessclub
       end
     end
 
+    # The puzzles' share of the frame: leaving, or handing a puzzle's
+    # game to the ordinary review.
+    private def drive_puzzles(screen : Cui::Frame, puzzles : PuzzlesScreen) : Nil
+      if puzzles.frame(screen) == :back
+        puzzles.close
+        @puzzles = nil
+      elsif game = puzzles.take_review_game
+        @review = Window.new(game, @pieces, @depth, @coach, backable: true, user: @user,
+          engine: @engine_preference)
+      end
+    end
+
     # The games list's share of the frame: a picked game, the trends, the
     # settings, and the quiet cache warmer underneath it all.
     private def drive_picker(screen : Cui::Frame, picker : Picker) : Nil
@@ -536,6 +553,9 @@ module Chessclub
         @trends = TrendsScreen.new(picker.games, @user, @pieces, @depth, @coach, @engine_preference)
       elsif picker.practice_requested?
         @practice = PracticeScreen.new(@pieces, @depth, @engine_preference, @user.presence || "you")
+      elsif picker.puzzles_requested?
+        @puzzles = PuzzlesScreen.new(picker.games, @pieces, @depth, @engine_preference,
+          @user.presence || "you", @coach)
       elsif picker.settings_requested?
         open_settings
       end
@@ -543,6 +563,8 @@ module Chessclub
     end
 
     def close : Nil
+      @puzzles.try(&.close)
+      @puzzles = nil
       @review.try(&.close)
       @review = nil
       @trends.try(&.close)

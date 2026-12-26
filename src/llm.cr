@@ -111,6 +111,10 @@ module Chessclub
     # The coach's opening move on a batch of games.
     TRENDS_QUESTION = "What do these games say about how I am playing?"
 
+    # The puzzle hint: the player already knows what they played and
+    # what was preferred — they want the why.
+    HINT_QUESTION = "I am looking at a position where I had a choice. Explain what the pawn structure, piece activity and king safety say about the position, and what the plan should be — but do not name a specific move."
+
     # `system` is who the coach is for this conversation; a game review
     # and the trends view ask different things of it.
     def initialize(@config : Config, @system : String = SYSTEM, &context : -> String)

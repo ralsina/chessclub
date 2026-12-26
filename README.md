@@ -44,6 +44,10 @@ one window. The layout follows the window, from wide to tall-and-narrow:
   it wants is not there. Step through the moves for its remarks, or ask it
   anything in the chat.
 
+- **Revenge Mode** — the **Puzzles** button turns your own cached
+  reviews into drills: a position where you blundered, and you must
+  find the better move. Anything within half a pawn of the engine's
+  choice solves it; a mark, then the coach, when you are stuck.
 - **Practice games** — the **Practice** button on the games list starts
   a game against the engine: pick your colour and the strength (easy,
   club, or full depth), move by clicking, undo a pair, resign, and
