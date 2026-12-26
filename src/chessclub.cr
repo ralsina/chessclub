@@ -473,6 +473,11 @@ module Chessclub
     @preheat : Trends::Batch? = nil
     # A game of their own against the engine.
     @practice : PracticeScreen? = nil
+    # The window's size as last drawn, and the frames still owed after
+    # it changed.
+    @viewport : LibCui::Vec2? = nil
+    @settle : Int32 = 0
+    SETTLE_FRAMES = 4
     # Their own blunders, as puzzles.
     @puzzles : PuzzlesScreen? = nil
 
@@ -518,6 +523,23 @@ module Chessclub
       # or the frame that leaves a review for the list (which runs the
       # review branch) would be the last one ever.
       screen.request_frames if @preheat.try(&.running?)
+      settle_after_resize(screen)
+    end
+
+    # A window dragged to a new size gets its frames from the toolkit's
+    # own resize handling; the last of those can be laid out for a size
+    # the window no longer has, and nothing asks for another. So a change
+    # of size is followed by a few frames of the ordinary loop, whatever
+    # is on screen.
+    private def settle_after_resize(screen : Cui::Frame) : Nil
+      viewport = screen.viewport_size
+      if viewport != @viewport
+        @viewport = viewport
+        @settle = SETTLE_FRAMES
+      elsif @settle > 0
+        @settle -= 1
+      end
+      screen.request_frames if @settle > 0
     end
 
     # The practice game's share of the frame: leaving it, or handing the

@@ -670,6 +670,7 @@ lib LibCui
   fun make_id = cui_make_id(ui : Void*, id : LibC::Char*) : Id
   # Moves a value toward `target` with a spring and asks for frames while
   # it moves (so anything drawn from it keeps being redrawn).
+  fun request_wakeup = cui_request_wakeup(ui : Void*, seconds : LibC::Float) : Void
   fun animate_spring = cui_animate_spring(ui : Void*, id : Id, target : LibC::Float, duration : LibC::Float, bounce : LibC::Float) : LibC::Float
 
   fun draw_rect = cui_draw_rect(ui : Void*, r : Rect, radius : Corners, fill : Color)

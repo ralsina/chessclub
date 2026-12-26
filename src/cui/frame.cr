@@ -475,6 +475,15 @@ module Cui
       LibCui.animate_spring(@ui, LibCui.make_id(@ui, "cui.frame.requests"), @frame_requests, 0.02_f32, 0.0_f32)
     end
 
+    # Asks for a frame within `seconds` even with no input, for things
+    # that change on a timer or from another thread. Call it each frame
+    # while it is needed: unlike #request_frames it does not depend on an
+    # animation staying alive, so a frame lost to a resize cannot leave
+    # the loop asleep for good.
+    def request_wakeup(seconds : Float32) : Nil
+      LibCui.request_wakeup(@ui, seconds)
+    end
+
     # Loads a TrueType or OpenType font from a file; returns its id, or -1.
     def load_font(path : String) : Int32
       LibCui.font_load_file(@ui, path)

@@ -98,7 +98,13 @@ module Chessclub
     def frame(screen : Cui::Frame) : String?
       Fonts.install_once(screen)
       take_in
-      screen.request_frames if loading?
+      # Both: the spinner wants every frame, and the timer brings the
+      # loop back for the finished games even if a resize in the middle
+      # of the loading cost it the animation.
+      if loading?
+        screen.request_frames
+        screen.request_wakeup(0.1_f32)
+      end
 
       @picked = nil
       draw_header(screen)
