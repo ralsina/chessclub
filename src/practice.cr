@@ -36,6 +36,8 @@ module Chessclub
     @my_side : Side = Side::White
     @difficulty : Difficulty = Difficulty::Club
     @eval_visible : Bool = true
+    # The checkbox edits this in place through a pointer.
+    @eval_flag : Bool = true
     @selected : Square? = nil
     @engine : EngineBase? = nil
     @thinking : Bool = false
@@ -291,8 +293,9 @@ module Chessclub
       screen.row(gap: 8) do
         pick_difficulty(screen)
         pick_colour(screen)
-        @eval_visible = !@eval_visible if screen.button(Lang.t("Show strength bar"))
       end
+      screen.checkbox(Lang.t("Strength bar"), pointerof(@eval_flag))
+      @eval_visible = @eval_flag
     end
 
     private def pick_difficulty(screen : Cui::Frame) : Nil
