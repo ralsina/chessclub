@@ -64,6 +64,8 @@ module Chessclub
     # mated never does.
     SOLVE_MARGIN = 0.5
 
+    TITLE = "Puzzles"
+
     COLUMN_WIDTH = 320
     COACH_HEIGHT = 280
 
@@ -80,14 +82,33 @@ module Chessclub
     @coach : Coach? = nil
     @flight : Flight? = nil
     @review_game : Game? = nil
+    @mark : PieceMark
     @last_note : String? = nil
 
     def initialize(summaries : Array(Summary), @pieces : PieceSet, @depth : Int32,
                    @engine_preference : String, @user : String, @coach_config : Coach::Config?)
+      @mark = PieceMark.new(pieces, Piece.from_fen('N'))
       @puzzles = Puzzles.of(summaries, @user, @engine_preference, @depth)
       @solved = Array.new(@puzzles.size, false)
       @panel = CoachPanel.new(nil, Lang.t("no endpoint configured"))
       @puzzle_game = fresh_game
+    end
+
+    # The bar across the top: the way back, the app's name and mark,
+    # and the engine at work.
+    private def draw_header(screen : Cui::Frame) : Bool
+      back = false
+      screen.row(pad_left: 24, pad_right: 24, pad_top: 12, pad_bottom: 12, gap: 12) do
+        back = true if screen.icon_button(Cui::CUI_ICON_CHEVRON_LEFT, Lang.t("Back to the games"))
+        @mark.draw(screen)
+        Fonts.title(screen, TITLE)
+        screen.spacer
+        if name = Trends::Identity.of(@engine_preference).try(&.name)
+          screen.badge(Lang.t("%{engine} · depth %{n}", engine: name, n: @depth), tone: LibCui::Tone::Neutral)
+        end
+      end
+      screen.separator
+      back
     end
 
     # Draws the screen. :back when the player asked to leave.
@@ -99,7 +120,7 @@ module Chessclub
       screen.request_frames if @thinking || @flight || (!solved? && @hint_stage >= 1) ||
                                @coach.try(&.thinking?)
 
-      back = false
+      back = draw_header(screen)
       viewport = screen.viewport_size
       board = (viewport.y - 240).clamp(280, 640).to_i
       screen.row(pad: 20, gap: 16) do

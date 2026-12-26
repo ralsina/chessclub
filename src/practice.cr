@@ -30,6 +30,8 @@ module Chessclub
     # reads as a move and not as a flicker.
     MOVE_DELAY = 0.5.seconds
 
+    TITLE = "Practice"
+
     MOVES_WIDTH  = 320
     MOVES_HEIGHT = 380
     # Every second row of the scoresheet, barely tinted.
@@ -51,6 +53,7 @@ module Chessclub
     # How the game ended on the board, or why the player gave it up.
     @over : String? = nil
     @review_pgn : String? = nil
+    @mark : PieceMark
     @eval_bar : EvalBar = EvalBar.new
     # The engine's answer, held until the delay has passed, and the
     # piece gliding onto its square while the frames keep coming.
@@ -68,7 +71,25 @@ module Chessclub
     @opening_label : String? = nil
 
     def initialize(@pieces : PieceSet, @depth : Int32, @engine_preference : String, @user : String)
+      @mark = PieceMark.new(pieces, Piece.from_fen('N'))
       @game = fresh_game
+    end
+
+    # The bar across the top: the way back, the app's name and mark,
+    # and the engine at work.
+    private def draw_header(screen : Cui::Frame) : Bool
+      back = false
+      screen.row(pad_left: 24, pad_right: 24, pad_top: 12, pad_bottom: 12, gap: 12) do
+        back = true if screen.icon_button(Cui::CUI_ICON_CHEVRON_LEFT, Lang.t("Back to the games"))
+        @mark.draw(screen)
+        Fonts.title(screen, TITLE)
+        screen.spacer
+        if name = Trends::Identity.of(@engine_preference).try(&.name)
+          screen.badge(Lang.t("%{engine} · depth %{n}", engine: name, n: @depth), tone: LibCui::Tone::Neutral)
+        end
+      end
+      screen.separator
+      back
     end
 
     # Draws the screen. :back when the player asked to leave.
@@ -80,7 +101,7 @@ module Chessclub
       update_bar
       screen.request_frames if @thinking || @held || @flight || @bar_pending
 
-      back = false
+      back = draw_header(screen)
       viewport = screen.viewport_size
       board = (viewport.y - 240).clamp(280, 640).to_i
       screen.row(pad: 20, gap: 16) do
