@@ -84,7 +84,26 @@ module Chessclub
     # The endpoint this coach asks, for cache keys and the like.
     getter config : Config
 
-    def initialize(@config : Config, &context : -> String)
+    # How the trends coach reads a batch of games: from the digest only.
+    TRENDS_SYSTEM = <<-TEXT
+      You are a chess coach looking at a club player's recent games together.
+      You receive exact, computed statistics for those games: results,
+      accuracy by phase, errors in time trouble and out of it, castling,
+      openings, and the player's worst moments. Write in three short
+      sections — "What's working", "Recurring leaks", "One habit to drill" —
+      each a few sentences. Refer ONLY to statistics, openings, games and
+      moves that appear in what you are given; never invent a number or a
+      game. Quote opponents and moves from the worst moments to make a
+      point rather than giving general advice. In follow-up questions,
+      answer from the same statistics.
+      TEXT
+
+    # The coach's opening move on a batch of games.
+    TRENDS_QUESTION = "What do these games say about how I am playing?"
+
+    # `system` is who the coach is for this conversation; a game review
+    # and the trends view ask different things of it.
+    def initialize(@config : Config, @system : String = SYSTEM, &context : -> String)
       @messages = [] of ChatMessage
       @turns = [] of ChatMessage
       @arrived = [] of ChatMessage
@@ -216,8 +235,8 @@ module Chessclub
     # Restores a cached opening exchange without asking the endpoint:
     # the summary reads as the answer to the same seeded question, so
     # follow-ups carry it in their history like any other reply.
-    def replay(answer : String) : Nil
-      @turns << ChatMessage.new("user", SUMMARY_QUESTION)
+    def replay(answer : String, question : String = SUMMARY_QUESTION) : Nil
+      @turns << ChatMessage.new("user", question)
       @turns << ChatMessage.new("assistant", answer)
       @messages << ChatMessage.new("assistant", answer)
     end
@@ -293,7 +312,7 @@ module Chessclub
 
     # The persona, the player's language, and what they are looking at.
     private def system_prompt(context : String) : String
-      base = "#{SYSTEM}\n\nWhat the player is looking at now:\n#{context}"
+      base = "#{@system}\n\nWhat the player is looking at now:\n#{context}"
       instruction = Lang.coach_instruction
       instruction.empty? ? base : "#{base}\n\n#{instruction}"
     end

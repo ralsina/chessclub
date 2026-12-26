@@ -22,6 +22,8 @@ module Chessclub
     @mark : PieceMark
     # The settings gear in the header was clicked this frame.
     @settings_requested : Bool = false
+    # The Trends button was clicked this frame.
+    @trends_requested : Bool = false
 
     def initialize(@user : String, @source : String = "chesscom")
       @worker = Fiber::ExecutionContext::Parallel.new("picker", 1)
@@ -32,6 +34,17 @@ module Chessclub
 
     def user : String
       @user
+    end
+
+    # The games the list shows, newest first; empty until they arrive.
+    def games : Array(Summary)
+      @games || [] of Summary
+    end
+
+    def trends_requested? : Bool
+      asked = @trends_requested
+      @trends_requested = false
+      asked
     end
 
     def settings_requested? : Bool
@@ -113,9 +126,16 @@ module Chessclub
       screen.row(gap: 8) do
         screen.heading(Lang.t("Latest games"), 3)
         screen.spacer
+        @trends_requested = true if games_shown? && screen.button(Lang.t("Trends"))
         @import_open = true if screen.button(Lang.t("Import…"))
         fetch if @failed && screen.button(Lang.t("Try again"))
       end
+    end
+
+    # Whether the list has games to look at.
+    private def games_shown? : Array(Summary)?
+      games = @games
+      games if games && !games.empty?
     end
 
     private def draw_games(screen : Cui::Frame) : Nil

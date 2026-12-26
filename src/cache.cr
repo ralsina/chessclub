@@ -112,6 +112,40 @@ module Chessclub
       File.join(AnalysisCache.dir, "verdicts")
     end
 
+    # The coach's word on a batch of games, so that opening the trends
+    # view again costs no request. The key holds everything the word was
+    # made from: the model, the language, the engine and depth, and the
+    # verdict-cache key of every game in the batch.
+    module TrendsCache
+      VERSION = 1
+
+      def self.dir : String
+        File.join(AnalysisCache.dir, "trends")
+      end
+
+      def self.key(model : String, base_url : String, lang : String, fingerprint : String,
+                   depth : Int32, game_keys : Array(String)) : String
+        material = "v#{VERSION}|#{model}|#{base_url}|#{lang}|#{fingerprint}|#{depth}"
+        Digest::SHA256.hexdigest(material + game_keys.sort.map { |game_key| "|#{game_key}" }.join)
+      end
+
+      # The narrative told before, when there is one.
+      def self.load(key : String) : String?
+        path = File.join(dir, "#{key}.json")
+        return unless File.file?(path)
+
+        data = JSON.parse(File.read(path))
+        data["narrative"]?.try(&.as_s?)
+      rescue JSON::ParseException | TypeCastError
+        nil
+      end
+
+      def self.save(key : String, narrative : String) : Nil
+        Dir.mkdir_p(dir)
+        File.write(File.join(dir, "#{key}.json"), {"narrative" => narrative}.to_json)
+      end
+    end
+
     # The verdicts of `game`, with their best moves rebuilt as the real
     # moves of the game's positions. Nil when there is nothing usable:
     # no file, a broken one, or one that does not cover every position

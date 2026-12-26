@@ -15,6 +15,7 @@ require "./fonts"
 require "./llm"
 require "./proxy"
 require "./coach_panel"
+require "./trends_screen"
 require "./picker"
 
 # Chessclub: a chess board with your games on it, to step through them.
@@ -23,7 +24,7 @@ module Chessclub
     Chessclub: a chess board with your games on it.
 
     Usage:
-      chessclub --demo [--pieces=<set>] [--depth=<plies>] [--engine=<which>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--lang=<code>] [--no-coach] [--print-config]
+      chessclub (--demo | --trends-demo) [--pieces=<set>] [--depth=<plies>] [--engine=<which>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--lang=<code>] [--no-coach] [--print-config]
       chessclub <pgn> [--pieces=<set>] [--depth=<plies>] [--engine=<which>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--lang=<code>] [--no-coach] [--print-config]
       chessclub [--user=<name>] [--source=<site>] [--pieces=<set>] [--depth=<plies>] [--engine=<which>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--lang=<code>] [--no-coach] [--print-config]
       chessclub --list-pieces
@@ -35,6 +36,7 @@ module Chessclub
       -h --help        Show this screen.
       --version        Show version.
       --demo           Open with a sample game.
+      --trends-demo    Open the trends view on a sample of games.
       --pieces=<set>   The piece set to draw with: one of your own sets,
                        or the bundled one (default: staunty).
       --list-pieces    Name the piece sets that can be drawn, and exit.
@@ -248,6 +250,36 @@ module Chessclub
     Window.new(game, pieces, depth, coach, user: user || "", engine: engine)
   end
 
+  # The trends view over the sample games: the same walk the games list
+  # offers, where a clicked moment opens its game on that move and
+  # leaving the game comes back here.
+  private def self.run_trends_demo(app : Cui::App, pieces : PieceSet, depth : Int32,
+                                   coach : Coach::Config?, user : String?, engine : String) : Nil
+    trends = TrendsScreen.new(Chessclub.demo_trends, "ralsina", pieces, depth, coach, engine)
+    review = nil
+    app.run do |screen|
+      if window = review
+        if window.frame(screen) == :back
+          window.close
+          review = nil
+        end
+      elsif trends.frame(screen) == :stay && (asked = trends.take_open_ply)
+        summary, ply = asked
+        review = Window.new(Game.load(summary.pgn), pieces, depth, coach, backable: true,
+          user: user || "", engine: engine, ply: ply)
+      end
+    end
+  end
+
+  # One game's review: the demo game, or the PGN file given.
+  private def self.run_one_review(app : Cui::App, options : Docopt::ConfigOptions, pieces : PieceSet,
+                                  depth : Int32, coach : Coach::Config?, user : String?) : Nil
+    game_text = options.bool?("--demo") ? DEMO_PGN : File.read(options.string("<pgn>"))
+    window = review_window(Game.load(game_text), pieces, depth, coach, user,
+      engine_of(options))
+    app.run { |screen| window.frame(screen) }
+  end
+
   private def self.run_with(options : Docopt::ConfigOptions) : Nil
     if options.bool?("--list-pieces")
       puts PieceSet.available.join("\n")
@@ -267,11 +299,10 @@ module Chessclub
       min_width: 400, min_height: 480,
       theme: LibCui::ThemeMode::Dark, accent: LibCui::Accent::Amber)
     begin
-      if options.bool?("--demo") || options.string?("<pgn>")
-        game_text = options.bool?("--demo") ? DEMO_PGN : File.read(options.string("<pgn>"))
-        window = review_window(Game.load(game_text), pieces, depth, coach, user,
-          engine_of(options))
-        app.run { |screen| window.frame(screen) }
+      if options.bool?("--trends-demo")
+        run_trends_demo(app, pieces, depth, coach, user, engine_of(options))
+      elsif options.bool?("--demo") || options.string?("<pgn>")
+        run_one_review(app, options, pieces, depth, coach, user)
       elsif user
         shell = Shell.new(user, pieces, depth, coach, source_of(options),
           engine_preference: engine_of(options))
@@ -403,10 +434,24 @@ module Chessclub
       elsif settings = @settings
         # Left without saving: the list stands as it was.
         @settings = nil if settings.frame(screen) == :back
+      elsif trends = @trends
+        if trends.frame(screen) == :back
+          trends.close
+          @trends = nil
+        end
+        if asked = trends.take_open_ply
+          summary, ply = asked
+          # The review sits over the trends view; leaving it comes back
+          # here.
+          @review = Window.new(Game.load(summary.pgn), @pieces, @depth, @coach, backable: true, user: @user,
+            engine: @engine_preference, ply: ply)
+        end
       elsif picker = @picker
         if text = picker.frame(screen)
           @review = Window.new(Game.load(text), @pieces, @depth, @coach, backable: true, user: @user,
             engine: @engine_preference)
+        elsif picker.trends_requested?
+          @trends = TrendsScreen.new(picker.games, @user, @pieces, @depth, @coach, @engine_preference)
         elsif picker.settings_requested?
           open_settings
         end
@@ -416,6 +461,8 @@ module Chessclub
     def close : Nil
       @review.try(&.close)
       @review = nil
+      @trends.try(&.close)
+      @trends = nil
     end
 
     private def open_settings : Nil
@@ -441,7 +488,11 @@ module Chessclub
       end
       @coach = Chessclub.coach_from(values.provider, values.base_url.presence,
         values.model.presence, values.api_key.presence)
-      @picker = Picker.new(@user, @source) if list_moved
+      if list_moved
+        @trends.try(&.close)
+        @trends = nil
+        @picker = Picker.new(@user, @source)
+      end
     end
   end
 
@@ -619,8 +670,10 @@ module Chessclub
     @layout : Layout
 
     def initialize(@game : Game, @pieces : PieceSet, @depth : Int32, coach : Coach::Config?,
-                   backable : Bool = false, @user : String = "", engine : String = "auto")
+                   backable : Bool = false, @user : String = "", engine : String = "auto", ply : Int32? = nil)
       @engine_preference = engine
+      # Opened on a move, as from the trends view's worst moments.
+      @game.goto(ply) if ply && ply >= 0 && ply <= @game.size
       @openings = Openings::Lookup.new
       @openings.start(@game)
       @layout = Layout.of(WINDOW_WIDTH, WINDOW_HEIGHT)

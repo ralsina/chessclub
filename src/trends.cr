@@ -205,6 +205,17 @@ module Chessclub
         finish
       end
 
+      # The cache keys of every game that could be judged: what the
+      # coach's narrative is keyed on.
+      def cache_keys : Array(String)
+        @keys.compact
+      end
+
+      # The depth the games were judged at.
+      def depth : Int32
+        @depth
+      end
+
       # The verdicts of the game at `index`, for opening it on a move.
       def verdicts_at(index : Int32) : Hash(Int32, Verdict)?
         @verdicts[index]?

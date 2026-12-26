@@ -20,7 +20,8 @@ module Chessclub
     # push the input off the window.
     BALLOON_CAP = 190.0
 
-    getter coach : Coach?
+    # The coach may be replaced with the conversation it belongs to.
+    property coach : Coach?
     getter face : CoachFace
 
     # What the balloon says: the text, and whether it is markdown. Nil
