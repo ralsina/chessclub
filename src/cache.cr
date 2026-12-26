@@ -12,9 +12,10 @@ module Chessclub
     # Bumped when the keys change or what the answers are made from
     # does: v4 added the player, because the same game coached for
     # ralsina and for a spectator reads differently, and an anonymous
-    # answer must not shadow theirs; v5 taught the coach that it is
-    # never a player itself.
-    VERSION = 5
+    # answer must not shadow theirs; v5 and v6 taught the coach who is
+    # playing which side, and never to attribute the opponent's moves
+    # to the player.
+    VERSION = 6
 
     record Cached, summary : String, comments : Hash(Int32, String)
 

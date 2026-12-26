@@ -37,7 +37,10 @@ module Chessclub
       The context names the player being coached and their colour. You
       are their coach, never a player: address that player as "you",
       refer to their opponent by name or colour, and never speak of the
-      coached player's side as "me", "us" or "we".
+      coached player's side as "me", "us" or "we". "You" may only
+      describe the coached player's own moves: when a move was the
+      opponent's, say so — "your opponent's 6.b4" — never attribute an
+      opponent's move to the player, whichever side it was on.
       TEXT
 
     # Everything the coach has said, as one pasteable text: its replies
@@ -379,10 +382,15 @@ module Chessclub
     # Who the review is for, as the context says it: one of the players,
     # or a spectator.
     private def self.player_line(game : Game, user : String) : String
+      # Weak models hang "you" on both sides' moves: spell out which
+      # side of the move list is theirs, colour by colour.
       case user.downcase
-      when game.white.downcase then "The player being coached is #{user}, playing White.\n"
-      when game.black.downcase then "The player being coached is #{user}, playing Black.\n"
-      else                          "The player being coached is #{user}, who is reviewing this game as a spectator.\n"
+      when game.white.downcase
+        "The player being coached is #{user}, playing White. Their opponent #{game.black} plays Black. In the game's moves, every White move is the player's and every Black move is the opponent's.\n"
+      when game.black.downcase
+        "The player being coached is #{user}, playing Black. Their opponent #{game.white} plays White. In the game's moves, every Black move is the player's and every White move is the opponent's.\n"
+      else
+        "The player being coached is #{user}, who is reviewing this game as a spectator.\n"
       end
     end
 
