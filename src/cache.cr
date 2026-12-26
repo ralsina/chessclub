@@ -9,10 +9,12 @@ module Chessclub
   # summary and the per-move comments come back instantly, the engine
   # still runs live because it answers to the depth menu.
   module AnalysisCache
-    # Bumped when the keys change: v4 added the player, because the
-    # same game coached for ralsina and for a spectator reads
-    # differently, and an anonymous answer must not shadow theirs.
-    VERSION = 4
+    # Bumped when the keys change or what the answers are made from
+    # does: v4 added the player, because the same game coached for
+    # ralsina and for a spectator reads differently, and an anonymous
+    # answer must not shadow theirs; v5 taught the coach that it is
+    # never a player itself.
+    VERSION = 5
 
     record Cached, summary : String, comments : Hash(Int32, String)
 

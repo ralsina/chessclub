@@ -34,6 +34,10 @@ module Chessclub
       top moves for the position (plus obvious recaptures of those
       lines); never invent a move that is not in the lists, and if the
       move you want is not there, say so plainly.
+      The context names the player being coached and their colour. You
+      are their coach, never a player: address that player as "you",
+      refer to their opponent by name or colour, and never speak of the
+      coached player's side as "me", "us" or "we".
       TEXT
 
     # Everything the coach has said, as one pasteable text: its replies
