@@ -324,6 +324,44 @@ module Chessclub
     JIMMY_STATS      = /<\|stats\|>(.*?)<\|\/stats\|>/m
     JIMMY_UA         = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36"
 
+    # Jimmy's server limits how often an address may ask, and says nowhere
+    # how often: nothing on the site or in its scripts names a number,
+    # and an ordinary reply carries no rate headers. Rather than find the
+    # ceiling by hitting it, every coach in the app takes a turn no
+    # closer together than this — fifteen a minute at most — and a
+    # refusal is waited out, not shown at once.
+    JIMMY_SPACING = 4.seconds
+    # What a 429 costs the first time, and how long the waits may grow;
+    # the server's own Retry-After outranks them when it sends one.
+    JIMMY_BACKOFF     = 30.seconds
+    JIMMY_BACKOFF_MAX = 5.minutes
+    JIMMY_TRIES       = 3
+    # The spacing and the first wait as the app runs them; the specs
+    # shrink them so a refused request is not a minute of suite.
+    class_property jimmy_spacing : Time::Span = JIMMY_SPACING
+    class_property jimmy_backoff : Time::Span = JIMMY_BACKOFF
+    @@jimmy_lock : Mutex = Mutex.new
+    # When the queue is next free; the specs reset it between examples.
+    class_property jimmy_next : Time::Instant? = nil
+
+    # Reserves the next free moment for a jimmy request and returns how
+    # long until it: every coach in the process shares the one queue.
+    def self.jimmy_turn(now : Time::Instant = Time.instant) : Time::Span
+      slot = @@jimmy_lock.synchronize do
+        taken = {@@jimmy_next || now, now}.max
+        @@jimmy_next = taken + jimmy_spacing
+        taken
+      end
+      slot - now
+    end
+
+    # How long to wait before the `attempt`-th retry (counted from one)
+    # of a request jimmy refused, `retry_after` being its own word on it.
+    def self.jimmy_pause(attempt : Int32, retry_after : Time::Span? = nil) : Time::Span
+      grown = attempt <= 1 ? jimmy_backoff : jimmy_backoff * (1 << (attempt - 1))
+      {retry_after || Time::Span.zero, grown}.max.clamp(jimmy_backoff, JIMMY_BACKOFF_MAX)
+    end
+
     # The persona, the player's language, and what they are looking at.
     private def system_prompt(context : String) : String
       base = "#{@system}\n\nWhat the player is looking at now:\n#{context}"
@@ -353,14 +391,26 @@ module Chessclub
         "User-Agent"   => JIMMY_UA,
       }
       uri = URI.parse(@config.base_url)
-      client = HTTP::Client.new(uri)
-      client.connect_timeout = 15.seconds
       # The comments batch asks for a line per move of the whole game:
       # under pool load that generation can outlast a couple of minutes.
-      client.read_timeout = 300.seconds
-      response = client.post(uri.request_target, headers: headers, body: body)
+      response = nil
+      JIMMY_TRIES.times do |attempt|
+        wait = Coach.jimmy_turn
+        sleep wait if wait > Time::Span.zero
+        client = HTTP::Client.new(uri)
+        client.connect_timeout = 15.seconds
+        client.read_timeout = 300.seconds
+        response = client.post(uri.request_target, headers: headers, body: body)
+        break unless response.status_code == 429
+        if attempt < JIMMY_TRIES - 1
+          pause = Coach.jimmy_pause(attempt + 1, retry_after(response))
+          STDERR.puts "chessclub: chatjimmy.ai is limiting requests, waiting #{pause.total_seconds.to_i}s (try #{attempt + 2} of #{JIMMY_TRIES})"
+          sleep pause
+        end
+      end
+      response = response || raise Error.new("chatjimmy.ai was not asked")
       unless response.success?
-        raise Error.new("HTTP #{response.status_code} from chatjimmy.ai")
+        raise Error.new("HTTP #{response.status_code} from chatjimmy.ai after #{JIMMY_TRIES} tries#{jimmy_detail(response)}")
       end
 
       content = response.body.gsub(JIMMY_STATS, "").strip
@@ -371,6 +421,24 @@ module Chessclub
       raise ex
     rescue ex : Exception
       raise Error.new("chatjimmy.ai did not answer: #{ex.message}")
+    end
+
+    # How long jimmy's refusal says to wait, if it says.
+    private def retry_after(response : HTTP::Client::Response) : Time::Span?
+      response.headers["Retry-After"]?.try(&.to_i?).try(&.seconds)
+    end
+
+    # What a refused request carried: the server's own words and the
+    # headers that might name its limit — the limit is published nowhere,
+    # so its refusals are the only place to read it.
+    private def jimmy_detail(response : HTTP::Client::Response) : String
+      parts = [] of String
+      body = response.body.strip
+      parts << "body: #{body[0, 200]}" unless body.empty?
+      response.headers.each do |name, value|
+        parts << "#{name}: #{value}" if name.downcase.matches?(/rate|limit|retry|remaining/)
+      end
+      parts.empty? ? "" : " (#{parts.join("; ")})"
     end
 
     # The message an endpoint puts in its error answer, when it does.

@@ -252,6 +252,66 @@ module Chessclub
       server.close
     end
 
+    it "paces its requests to chatjimmy and waits out a refusal" do
+      spacing = Coach.jimmy_spacing
+      backoff = Coach.jimmy_backoff
+      begin
+        # The schedule: the first wait, then double, never past the cap;
+        # the server's own word outranks it when it is longer.
+        Coach.jimmy_backoff = 30.seconds
+        Coach.jimmy_pause(1).should eq(30.seconds)
+        Coach.jimmy_pause(2).should eq(1.minute)
+        Coach.jimmy_pause(6).should eq(Coach::JIMMY_BACKOFF_MAX)
+        Coach.jimmy_pause(1, 2.minutes).should eq(2.minutes)
+        Coach.jimmy_pause(1, 1.second).should eq(30.seconds)
+
+        # Every coach in the app shares one queue: whatever it holds from
+        # earlier examples, the moment a request gets is free, the next
+        # one is a spacing behind it, and an instant well past the queue
+        # is free again.
+        Coach.jimmy_spacing = 4.seconds
+        Coach.jimmy_next = nil
+        now = Time.instant
+        first = Coach.jimmy_turn(now)
+        first.should be >= Time::Span.zero
+        Coach.jimmy_turn(now + first).should eq(4.seconds)
+        Coach.jimmy_turn(now + first + 12.seconds).should be < 1.millisecond
+
+        # A server that refuses once and then answers: the reply arrives,
+        # the refusal costing a wait rather than the conversation.
+        # Which request this is, counted on the server's own thread.
+        seen = [] of Int32
+        server = HTTP::Server.new do |context|
+          context.request.body.try(&.gets_to_end)
+          seen << seen.size + 1
+          count = seen.last
+          if count == 1
+            context.response.headers["Retry-After"] = "1"
+            context.response.status_code = 429
+            context.response.print("{\"error\":\"slow down\"}")
+          else
+            context.response.print("second time lucky")
+          end
+        end
+        address = server.bind_tcp(0)
+        spawn { server.listen }
+
+        # Short spacing and wait, with the queue as the lines above left
+        # it forgotten: a fresh app starts with nothing reserved.
+        Coach.jimmy_next = nil
+        Coach.jimmy_spacing = 10.milliseconds
+        Coach.jimmy_backoff = 10.milliseconds
+        coach = Coach.new(Coach::Config.new("http://127.0.0.1:#{address.port}/api/chat", "llama3.1-8B", nil, provider: "jimmy")) { "now" }
+        coach.seed("a question", "the position")
+        Chessclub.wait_for_reply(coach).content.should eq("second time lucky")
+        seen.should eq([1, 2])
+      ensure
+        Coach.jimmy_spacing = spacing
+        Coach.jimmy_backoff = backoff
+        server.try(&.close)
+      end
+    end
+
     it "reports a failing endpoint as an error message" do
       server, _asked = Chessclub.fake_endpoint(status: 500) do
         {"error" => {"message" => "overloaded"}}.to_json
