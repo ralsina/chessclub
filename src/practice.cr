@@ -57,6 +57,11 @@ module Chessclub
     @held : Evaluation? = nil
     @held_at : Time::Instant? = nil
     @flight : Flight? = nil
+    # Every score the engine's searches already produced, by the ply of
+    # the position it was looking at — the bar browses through them.
+    @bar_scores : Hash(Int32, Score) = {} of Int32 => Score
+    @bar_pending : Bool = false
+    @bar_ply : Int32 = 0
     # The opening's name, asked of the explorer once the game has
     # enough of a shape to have one.
     @openings : Openings::Lookup? = nil
@@ -72,7 +77,8 @@ module Chessclub
       drive_engine(screen)
       poll_openings
       # Delays and glides need frames even when nothing else asks.
-      screen.request_frames if @thinking || @held || @flight
+      update_bar
+      screen.request_frames if @thinking || @held || @flight || @bar_pending
 
       back = false
       viewport = screen.viewport_size
@@ -149,6 +155,8 @@ module Chessclub
       @held = nil
       @held_at = nil
       @flight = nil
+      @bar_scores.clear
+      @bar_pending = false
       @selected = nil
       @over = nil
       @game = fresh_game
@@ -234,6 +242,8 @@ module Chessclub
         @engine = engine
       end
 
+      # A real move outranks a bar refresh; that search is lost.
+      @bar_pending = false
       @thinking = true
       engine.evaluate(@game.position.fen, depth_for(engine))
     end
@@ -243,6 +253,35 @@ module Chessclub
     private def drive_engine(screen : Cui::Frame) : Nil
       screen.request_frames
       take_engine_turn
+      drive_bar
+    end
+
+    # A lazy evaluation for a browsed position nothing has scored yet.
+    private def drive_bar : Nil
+      engine = @engine
+      return unless @bar_pending && engine
+
+      if evaluation = engine.poll
+        @bar_pending = false
+        @bar_scores[@bar_ply] = evaluation.score
+        @eval_bar.show(evaluation.score) if @bar_ply == @game.ply
+      end
+    end
+
+    # The bar for the position under the cursor: remembered when the
+    # engine's own searches have scored it, asked for when not — but
+    # never while the engine is busy with a real move.
+    private def update_bar : Nil
+      return unless @eval_visible
+
+      ply = @game.ply
+      if score = @bar_scores[ply]?
+        @eval_bar.show(score)
+      elsif !@bar_pending && !@thinking && !@held && (engine = @engine)
+        @bar_pending = true
+        @bar_ply = ply
+        engine.evaluate(@game.position.fen, 8)
+      end
     end
 
     def take_engine_turn : Nil
@@ -266,6 +305,8 @@ module Chessclub
 
       @held = nil
       @held_at = nil
+      # The engine was looking at the position before its move.
+      @bar_scores[@game.ply - 1] = evaluation.score
       @eval_bar.show(evaluation.score)
       # A real engine names legal moves for its own side; a line that
       # is not playable is skipped, and an answer with none left ends
