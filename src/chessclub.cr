@@ -498,21 +498,27 @@ module Chessclub
             engine: @engine_preference, ply: ply)
         end
       elsif picker = @picker
-        if text = picker.frame(screen)
-          @review = Window.new(Game.load(text), @pieces, @depth, @coach, backable: true, user: @user,
-            engine: @engine_preference)
-        elsif picker.trends_requested?
-          @trends = TrendsScreen.new(picker.games, @user, @pieces, @depth, @coach, @engine_preference)
-        elsif picker.settings_requested?
-          open_settings
-        end
-        drive_preheat(screen)
+        drive_picker(screen, picker)
       end
 
       # Branch-independent: keep frames coming while the warmer has work,
       # or the frame that leaves a review for the list (which runs the
       # review branch) would be the last one ever.
       screen.request_frames if @preheat.try(&.running?)
+    end
+
+    # The games list's share of the frame: a picked game, the trends, the
+    # settings, and the quiet cache warmer underneath it all.
+    private def drive_picker(screen : Cui::Frame, picker : Picker) : Nil
+      if text = picker.frame(screen)
+        @review = Window.new(Game.load(text), @pieces, @depth, @coach, backable: true, user: @user,
+          engine: @engine_preference)
+      elsif picker.trends_requested?
+        @trends = TrendsScreen.new(picker.games, @user, @pieces, @depth, @coach, @engine_preference)
+      elsif picker.settings_requested?
+        open_settings
+      end
+      drive_preheat(screen)
     end
 
     def close : Nil
