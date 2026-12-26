@@ -89,6 +89,16 @@ module Chessclub
       end
     end
 
+    # Cuts the game back to `ply`, as an undo does: the moves after it
+    # are gone, not just off the board.
+    def truncate(ply : Int32) : Nil
+      return if ply.negative? || ply >= @moves.size
+
+      @moves.delete_at(ply..)
+      @played.delete_at(ply + 1..)
+      goto(ply)
+    end
+
     def back(steps : Int32 = 1) : Nil
       steps.times do
         break unless @ply > 0 && @position.undo

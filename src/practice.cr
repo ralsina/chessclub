@@ -57,6 +57,10 @@ module Chessclub
     @held : Evaluation? = nil
     @held_at : Time::Instant? = nil
     @flight : Flight? = nil
+    # The opening's name, asked of the explorer once the game has
+    # enough of a shape to have one.
+    @openings : Openings::Lookup? = nil
+    @opening_label : String? = nil
 
     def initialize(@pieces : PieceSet, @depth : Int32, @engine_preference : String, @user : String)
       @game = fresh_game
@@ -66,6 +70,7 @@ module Chessclub
     def frame(screen : Cui::Frame) : Symbol
       Fonts.install_once(screen)
       drive_engine(screen)
+      poll_openings
       # Delays and glides need frames even when nothing else asks.
       screen.request_frames if @thinking || @held || @flight
 
@@ -79,6 +84,14 @@ module Chessclub
           draw_moves(screen)
           draw_controls(screen)
         end
+      end
+
+      if screen.key_pressed?(LibCui::Key::Left) && @game.ply > 0
+        @game.back
+        glide_back
+      elsif screen.key_pressed?(LibCui::Key::Right) && @game.ply < @game.size
+        @game.forward
+        glide_last
       end
 
       back || screen.key_pressed?(LibCui::Key::Escape) ? :back : :stay
@@ -139,13 +152,16 @@ module Chessclub
       @selected = nil
       @over = nil
       @game = fresh_game
+      @openings = nil
+      @opening_label = nil
       @eval_bar.show(nil)
       start_engine_turn if @my_side.black?
     end
 
     # Whose turn it is to move with the mouse.
     private def my_turn? : Bool
-      !@over && !@thinking && @game.position.side_to_move == @my_side
+      !@over && !@held && !@thinking && @game.ply == @game.size &&
+        @game.position.side_to_move == @my_side
     end
 
     # One board click: selects, or plays. The spec plays through it.
@@ -155,7 +171,6 @@ module Chessclub
       position = @game.position
       if from = @selected
         if move = position.move(from, square)
-          glide_last
           @game.play(move)
           glide_last
           @selected = nil
@@ -170,9 +185,12 @@ module Chessclub
     end
 
     def undo : Nil
-      return if @thinking || @held || @over || @game.ply < 2
+      return if @thinking || @held || @over || @game.size < 2
 
+      # The moves come off for real, from the live end.
+      @game.goto(@game.size)
       2.times { @game.back }
+      @game.truncate(@game.ply)
       glide_back
       @selected = nil
     end
@@ -254,12 +272,17 @@ module Chessclub
       # the game rather than looping on it.
       line = evaluation.lines.find { |candidate| @game.position.from_uci(candidate.move) }
       if move = line.try { |playable| @game.position.from_uci(playable.move) }
-        glide_last
+        browsing = @game.ply < @game.size
+        @game.goto(@game.size)
         @game.play(move)
-        glide_last
+        glide_last unless browsing
         check_over
-      elsif !@over
-        @over = Lang.t("The engine has no move.")
+        @game.goto(browsing ? @game.ply : @game.size)
+      elsif move2 = @game.position.legal_moves.first?
+        # A stub engine can name a move for the wrong side; keep the
+        # game alive with whatever is legal rather than stopping it.
+        @game.play(move2)
+        check_over
       end
       start_engine_turn unless @over || @game.position.side_to_move == @my_side
     end
@@ -322,8 +345,26 @@ module Chessclub
           screen.text(Lang.t("The engine is thinking…"), nowrap: true,
             color: screen.token_color(LibCui::Token::TextMuted))
         end
+      elsif @game.ply < @game.size
+        screen.text(Lang.t("Move %{n} of %{m}", n: @game.ply, m: @game.size), font: LibCui::Font::Mono)
       else
         screen.text(Lang.t("Your move"), font: LibCui::Font::Mono)
+      end
+      if label = @opening_label || @game.opening_label
+        screen.text(label, size: 12, nowrap: true,
+          color: screen.token_color(LibCui::Token::TextSecondary))
+      end
+    end
+
+    # The explorer is asked once the game has enough of a shape to
+    # have an opening; its answer lands here on some later frame.
+    private def poll_openings : Nil
+      if @opening_label.nil? && @openings.nil? && @game.ply >= 6
+        @openings = Openings::Lookup.new
+        @openings.try(&.start(@game))
+      end
+      if found = @openings.try(&.poll)
+        @opening_label = found
       end
     end
 
@@ -331,15 +372,27 @@ module Chessclub
       screen.card(pad: 12) do
         screen.scroll(id: "practice-moves", height: MOVES_HEIGHT) do
           screen.column(gap: 0) do
-            # The cursor is the truth in a played game: undone moves
-            # disappear from the scoresheet, not from the game.
-            @game.moves.first(@game.ply).each_slice(2).with_index(1) do |pair, number|
+            # The whole played game, with the cursor on it: a clicked
+            # move goes there — past moves are browsed, not undone.
+            @game.moves.each_slice(2).with_index(1) do |pair, number|
               screen.row(gap: 8, background_color: number.odd? ? CLEAR : ROW_TINT) do
                 screen.text("#{number}.", font: LibCui::Font::Mono, nowrap: true,
                   color: screen.token_color(LibCui::Token::TextMuted))
-                screen.text(pair[0], font: LibCui::Font::Mono)
-                screen.text(pair[1]? || "", font: LibCui::Font::Mono,
-                  color: screen.token_color(LibCui::Token::TextSecondary))
+                {% for offset in [0, 1] %}
+                  ply = (number - 1) * 2 + {{ offset }} + 1
+                  if ply <= @game.size
+                    variant = ply == @game.ply ? LibCui::ButtonVariant::Primary : LibCui::ButtonVariant::Ghost
+                    # CUI knows a button by its text: the ply rides after "###".
+                    if screen.button("#{pair[{{ offset }}]?}###practice-#{ply}", variant: variant)
+                      browsing = @game.ply < @game.size
+                      @game.goto(ply)
+                      unless browsing
+                        glide_last if ply < @game.size
+                        glide_back if ply == @game.size
+                      end
+                    end
+                  end
+                {% end %}
               end
             end
           end
@@ -349,11 +402,19 @@ module Chessclub
 
     private def draw_controls(screen : Cui::Frame) : Nil
       screen.row(gap: 8) do
-        new_game if screen.button(Lang.t("New game"))
-        undo if screen.button(Lang.t("Undo"), disabled: @thinking || !@over.nil? || @game.ply < 2)
+        if screen.icon_button(Cui::CUI_ICON_CHEVRON_LEFT, Lang.t("Previous move"), disabled: @game.ply.zero?)
+          @game.back
+          glide_back
+        end
+        if screen.icon_button(Cui::CUI_ICON_CHEVRON_RIGHT, Lang.t("Next move"), disabled: @game.ply >= @game.size)
+          @game.forward
+          glide_last
+        end
+        undo if screen.button(Lang.t("Undo"), disabled: @thinking || !@held.nil? || !@over.nil? || @game.size < 2)
         resign if screen.button(Lang.t("Resign"), disabled: !@over.nil?)
       end
       screen.row(gap: 8) do
+        new_game if screen.button(Lang.t("New game"))
         pick_difficulty(screen)
         pick_colour(screen)
       end
