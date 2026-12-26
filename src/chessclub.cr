@@ -28,7 +28,7 @@ module Chessclub
       chessclub (--demo | --trends-demo) [--pieces=<set>] [--depth=<plies>] [--engine=<which>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--lang=<code>] [--no-coach] [--warmup=<on|off>] [--print-config]
       chessclub <pgn> [--pieces=<set>] [--depth=<plies>] [--engine=<which>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--lang=<code>] [--no-coach] [--warmup=<on|off>] [--print-config]
       chessclub [--user=<name>] [--source=<site>] [--pieces=<set>] [--depth=<plies>] [--engine=<which>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--lang=<code>] [--no-coach] [--warmup=<on|off>] [--print-config]
-      chessclub --preheat [--user=<name>] [--source=<site>] [--depth=<plies>] [--engine=<which>] [--lang=<code>]
+      chessclub --preheat [--user=<name>] [--source=<site>] [--depth=<plies>] [--engine=<which>] [--lang=<code>] [--no-coach] [--warmup=<on|off>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--print-config]
       chessclub --list-pieces
       chessclub [--lang=<code>] [--engine=<which>] [--print-config]
       chessclub -h | --help
