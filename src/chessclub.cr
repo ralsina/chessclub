@@ -14,6 +14,7 @@ require "./faile"
 require "./fonts"
 require "./llm"
 require "./proxy"
+require "./coach_panel"
 require "./picker"
 
 # Chessclub: a chess board with your games on it, to step through them.
@@ -444,9 +445,6 @@ module Chessclub
     end
   end
 
-  # The player's speech bubble in the chat: the accent, well diluted.
-  USER_BUBBLE = LibCui::Color.new(r: 245_u8, g: 158_u8, b: 11_u8, a: 26_u8)
-
   # The coach's face, an image riding in the binary like the fonts do
   # and unpacked to the cache on first use, because the texture loader
   # reads paths.
@@ -595,19 +593,10 @@ module Chessclub
     @judged : Int32 = 0
     # Why there is no analysis, when there is none.
     @engine_note : String? = nil
-    # The coach-text copy dialog: its open flag, the text for the
-    # copy-all button, and the Bytes buffer the textarea reads.
-    # The balloon card's height last frame, for the chat column's budget.
-    @balloon_h : Float64 = 66.0
-    @copy_open : Bool = false
-    @copy_text : String? = nil
-    @copy_buffer : Bytes = Bytes.new(16_384)
-    # The text under the editor's selection, when there is one — the
-    # copy-selection button appears while it is set.
-    @copy_selection_text : String? = nil
+    # The coach's column: the face, the conversation, the input.
+    @panel : CoachPanel
     @eval_bar = EvalBar.new
     @mark : PieceMark
-    @face : CoachFace
     @captured_w : CapturedRow
     @captured_b : CapturedRow
     @material_lead : Int32 = 0
@@ -623,16 +612,11 @@ module Chessclub
     # The coach's one-line comment per move, asked for once the whole
     # game has been judged, so stepping shows them without waiting.
     @coach_comments : Hash(Int32, String) = {} of Int32 => String
-    # Follow the conversation: the last entry's place in the scroll, and
-    # whether to bring it to the top of the view.
-    @chat_last_top : Float64 = 0.0
-    @chat_follow : Bool = false
     # The review stays behind a spinner until the engine and the coach
     # have both finished reading, so the feedback is complete.
     @ready : Bool = false
     # What fits the window right now.
     @layout : Layout
-    @chat_buffer : Bytes
 
     def initialize(@game : Game, @pieces : PieceSet, @depth : Int32, coach : Coach::Config?,
                    backable : Bool = false, @user : String = "", engine : String = "auto")
@@ -641,10 +625,8 @@ module Chessclub
       @openings.start(@game)
       @layout = Layout.of(WINDOW_WIDTH, WINDOW_HEIGHT)
       @mark = PieceMark.new(@pieces, Piece.from_fen('N'))
-      @face = CoachFace.new
       @captured_w = CapturedRow.new(@pieces, Side::White)
       @captured_b = CapturedRow.new(@pieces, Side::Black)
-      @chat_buffer = Bytes.new(1024)
       start_analysis(depth) if depth > 0
       if coach
         @coach = Coach.new(coach) { CoachContext.of(@game, @verdicts, @judgements, @game.ply, @coach_comments, @user.empty? ? nil : @user, what_if_text) }
@@ -652,6 +634,10 @@ module Chessclub
         @coach_note = "no endpoint configured"
         @ready = true
       end
+      @panel = CoachPanel.new(@coach, @coach_note)
+      @panel.balloon = -> { balloon_text }
+      @panel.note_line = -> { chat_note }
+      @panel.copy_source = -> { coach_copy_text }
       @backable = backable
       open_the_conversation if @analyst.nil?
     end
@@ -795,7 +781,7 @@ module Chessclub
       end
 
       react_to_input(screen, clicked)
-      draw_copy_dialog(screen)
+      @panel.draw_copy_dialog(screen)
 
       back ? :back : :stay
     end
@@ -853,7 +839,7 @@ module Chessclub
       screen.column(pad: 20, height: viewport.y.to_i - 56) do
         screen.spacer
         screen.row(gap: 14, align: 1) do
-          @face.draw(screen)
+          @panel.face.draw(screen)
           screen.spinner(18)
           screen.text(ready_stage, nowrap: true,
             color: screen.token_color(LibCui::Token::TextSecondary))
@@ -1011,7 +997,7 @@ module Chessclub
       screen.request_frames if coach.thinking?
 
       while message = coach.poll
-        @chat_follow = true
+        @panel.follow!
         @summary_text ||= message.content if message.role == "assistant"
         screen.request_frames
       end
@@ -1626,72 +1612,9 @@ module Chessclub
       {line, false}
     end
 
-    private def draw_balloon(screen : Cui::Frame) : Nil
-      if entry = balloon_text
-        content, markdown = entry
-        if markdown
-          screen.markdown("coach-balloon", content)
-        else
-          screen.text(content, color: screen.token_color(LibCui::Token::TextSecondary))
-        end
-        return
-      end
-
-      if @coach.try(&.thinking?)
-        screen.row(gap: 8) do
-          screen.spinner(12)
-          screen.text(Lang.t("reading the game…"), nowrap: true,
-            color: screen.token_color(LibCui::Token::TextMuted))
-        end
-      end
-    end
-
-    # The coach's column: the conversation so far, and where to ask.
+    # The coach's column, on whatever the layout gives it.
     private def draw_chat(screen : Cui::Frame) : Nil
-      # A long comment used to grow the balloon until the input fell
-      # off the window. The balloon's height is measured (one frame
-      # behind, which settles instantly), the messages get what is left
-      # of the column, and a balloon past the cap scrolls inside itself.
-      balloon_h = @balloon_h
-      capped = balloon_h > 190.0
-      messages_h = (@layout.chat_h - (balloon_h - 66.0)).clamp(90.0, @layout.chat_h.to_f32)
-
-      screen.fixed_box(LibCui::Dir::Column, @layout.chat_w, gap: 10) do
-        screen.row(gap: 10, align: 1) do
-          @face.draw(screen)
-          screen.fixed_box(LibCui::Dir::Column, @layout.chat_w - 78, gap: 0) do
-            screen.card(pad_x: 12, pad_y: 9) do
-              if capped
-                screen.scroll(id: "balloon", height: 190.0) do
-                  draw_balloon(screen)
-                end
-              else
-                draw_balloon(screen)
-              end
-              @balloon_h = screen.last_rect.h.to_f64
-            end
-          end
-          # The coach's words: select and copy in a dialog.
-          if coach_copy_text
-            if screen.icon_button(Cui::CUI_ICON_COPY, Lang.t("Copy the coach's text"))
-              fill_copy_buffer
-              @copy_open = true
-            end
-          end
-        end
-        screen.card(pad: 12) do
-          screen.scroll(id: "chat", height: messages_h) do
-            coach = @coach
-            messages = coach.try &.messages
-            if messages && !messages.empty?
-              coach.try { draw_messages(screen, messages) }
-            else
-              draw_chat_placeholder(screen)
-            end
-          end
-        end
-        draw_chat_input(screen)
-      end
+      @panel.draw(screen, @layout.chat_w, @layout.chat_h, @layout.narrow)
     end
 
     # Everything the coach has said, for the copy dialog; nil while it
@@ -1700,150 +1623,6 @@ module Chessclub
       coach = @coach || return
 
       Coach.copy_text(coach.messages, @coach_comments, @game.moves)
-    end
-
-    # The selection dialog: the coach's text in a read-only textarea —
-    # drag to select, Ctrl+C to copy — with a one-click copy-all
-    # beside it.
-    private def draw_copy_dialog(screen : Cui::Frame) : Nil
-      return unless @copy_open
-
-      screen.dialog(Lang.t("Copy the coach's text"), pointerof(@copy_open)) do
-        result = screen.code_editor("coach-copy", @copy_buffer, height: 420.0_f32)
-        @copy_selection_text = selection_text(result)
-        screen.dialog_footer do
-          screen.spacer
-          # Selecting text summons a button that copies exactly that;
-          # without a selection the button copies everything.
-          if text = @copy_selection_text
-            screen.copy_button(text, "coach-copy-selection")
-          end
-          if text = @copy_text
-            screen.copy_button(text, "coach-copy-all")
-          end
-          @copy_open = false if screen.button(Lang.t("Close"))
-        end
-      end
-    end
-
-    # The editor's selection, as text. The editor reports its caret and
-    # the selection's other end as byte offsets into the buffer.
-    private def selection_text(result : LibCui::CodeEditorResult) : String?
-      return if result.anchor == result.cursor
-
-      from = {result.anchor, result.cursor}.min.clamp(0, @copy_buffer.size)
-      to = {result.anchor, result.cursor}.max.clamp(from, @copy_buffer.size)
-      to > from ? String.new(@copy_buffer[from, to - from]) : nil
-    end
-
-    # Fills the dialog's buffer with the coach's text, once per opening.
-    private def fill_copy_buffer : Nil
-      text = coach_copy_text || return
-
-      @copy_text = text
-      # A long conversation outgrows the buffer: it grows with it.
-      if text.bytesize > @copy_buffer.size
-        @copy_buffer = Bytes.new(Math.max(text.bytesize, @copy_buffer.size * 2))
-      end
-      @copy_buffer.fill(0)
-      text.to_slice.copy_to(@copy_buffer)
-    end
-
-    private def draw_messages(screen : Cui::Frame, messages : Array(Coach::ChatMessage)) : Nil
-      screen.fixed_box(LibCui::Dir::Column, @layout.chat_w - 24, gap: 12) do
-        messages.each_with_index do |message, index|
-          # Where the last entry starts, in content coordinates: the
-          # bottom of whatever came before it, plus the gap between
-          # entries. Rectangles are in screen coordinates, so the scroll's
-          # own offset has to come back on.
-          if index == messages.size - 1 && index > 0
-            previous = screen.last_rect
-            @chat_last_top = (previous.y + previous.h + 12 + screen.scroll_offset("chat")).to_f64
-          end
-          if message.role == "user"
-            # The player's words sit on the right, on a chip tinted with
-            # the accent, so the two voices are unmistakable at a glance.
-            screen.row(align: 3) do
-              screen.row(background_color: USER_BUBBLE, radius: 9.0_f32,
-                pad_x: 10, pad_y: 7, gap: 0) do
-                screen.text(message.content,
-                  color: screen.token_color(LibCui::Token::Foreground))
-              end
-            end
-          elsif message.role == "error"
-            screen.text(message.content, color: screen.token_color(LibCui::Token::Warning))
-          else
-            screen.markdown("coach-#{index}", message.content)
-          end
-        end
-        if @coach.try(&.thinking?)
-          screen.row(gap: 8) do
-            screen.spinner(14)
-            screen.text("thinking…", nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
-          end
-        end
-      end
-
-      # Asked or answered: bring the newest entry's top to the top of the
-      # view, so a long reply starts where the reader is looking.
-      if @chat_follow
-        screen.scroll_to("chat", messages.size > 1 ? @chat_last_top : 0.0)
-        @chat_follow = false
-      end
-    end
-
-    private def draw_chat_placeholder(screen : Cui::Frame) : Nil
-      if @coach
-        screen.fixed_box(LibCui::Dir::Column, @layout.chat_w - 24, gap: 10, height: @layout.chat_h - 24) do
-          if @coach.try(&.thinking?)
-            screen.spacer
-            screen.row(gap: 8) do
-              screen.spinner(14)
-              screen.text("thinking…", nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
-            end
-            screen.spacer
-          else
-            screen.spacer
-            screen.icon(Cui::CUI_ICON_MESSAGE_SQUARE, 26)
-            screen.text(Lang.t("Ask the coach about this position."))
-            screen.text(Lang.t("It sees the board, the engine's verdicts and its lines — ask why a move was bad, or what to play instead."),
-              color: screen.token_color(LibCui::Token::TextMuted))
-            screen.spacer
-          end
-        end
-      else
-        screen.fixed_box(LibCui::Dir::Column, @layout.chat_w - 24, gap: 10, height: @layout.chat_h - 24) do
-          screen.spacer
-          screen.icon(Cui::CUI_ICON_MESSAGE_SQUARE, 26)
-          screen.text(Lang.t("The coach is off."))
-          screen.text(Lang.t("%{note}: set --llm-base-url and --llm-model, or --llm-provider jimmy for the free chatjimmy.ai coach (see --help), in ~/.config/chessclub/config.yml or the environment.", note: @coach_note || Lang.t("no endpoint configured")),
-            color: screen.token_color(LibCui::Token::TextMuted))
-          screen.spacer
-        end
-      end
-    end
-
-    private def draw_chat_input(screen : Cui::Frame) : Nil
-      coach = @coach
-      if coach
-        screen.row(gap: 6) do
-          result = screen.text_input("chat-input", @chat_buffer, Lang.t("Ask about this move…"), grow: true)
-          clicked = screen.icon_button(Cui::CUI_ICON_SEND, "Send")
-          if (result.submitted? || clicked) && !coach.thinking?
-            length = @chat_buffer.index(0_u8) || @chat_buffer.size
-            coach.ask(String.new(@chat_buffer[0, length]))
-            @chat_buffer.fill(0_u8)
-            @chat_follow = true
-          end
-        end
-        screen.text(chat_note, nowrap: true,
-          color: screen.token_color(LibCui::Token::TextMuted)) unless @layout.narrow
-      else
-        screen.row(gap: 6) do
-          screen.text_input("chat-input", @chat_buffer, Lang.t("Ask about this move…"), disabled: true, grow: true)
-          screen.icon_button(Cui::CUI_ICON_SEND, "Send (the coach is off)", disabled: true)
-        end
-      end
     end
 
     # What the next question will be about.

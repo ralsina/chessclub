@@ -1,0 +1,279 @@
+require "./cui"
+require "./llm"
+
+module Chessclub
+  # The coach's place on a screen: the face with its word balloon, the
+  # conversation, and where to ask. The game review and the trends view
+  # both show it; what differs between them — what the balloon says, the
+  # line under the input, what there is to copy — is handed in as blocks.
+  class CoachPanel
+    # The player's speech bubble in the chat: the accent, well diluted.
+    USER_BUBBLE = LibCui::Color.new(r: 245_u8, g: 158_u8, b: 11_u8, a: 26_u8)
+
+    # What the balloon shows: the text, and whether it is markdown.
+    alias Entry = Tuple(String, Bool)?
+
+    NO_ENTRY = nil.as(Entry)
+    NO_TEXT  = nil.as(String?)
+
+    # A balloon taller than this scrolls inside itself, so it can never
+    # push the input off the window.
+    BALLOON_CAP = 190.0
+
+    getter coach : Coach?
+    getter face : CoachFace
+
+    # What the balloon says: the text, and whether it is markdown. Nil
+    # leaves the balloon to the "reading" spinner.
+    property balloon : Proc(Entry) = -> { NO_ENTRY }
+
+    # The line under the input: what a question will be about.
+    property note_line : -> String = -> { "" }
+
+    # Everything the coach has said, for the copy dialog; nil hides the
+    # copy button.
+    property copy_source : Proc(String?) = -> { NO_TEXT }
+
+    # The empty conversation's two lines, and the input's hint.
+    property placeholder_title : String = Lang.t("Ask the coach about this position.")
+    property placeholder_body : String = Lang.t("It sees the board, the engine's verdicts and its lines — ask why a move was bad, or what to play instead.")
+    property input_hint : String = Lang.t("Ask about this move…")
+    # Why there is no coach, when there is none.
+    property coach_off_note : String?
+
+    # The column's width, for the message list inside it.
+    @width : Int32 = 0
+    @balloon_h : Float64 = 66.0
+    @copy_open : Bool = false
+    @copy_text : String? = nil
+    @copy_buffer : Bytes = Bytes.new(16_384)
+    # The text under the editor's selection, when there is one — the
+    # copy-selection button appears while it is set.
+    @copy_selection_text : String? = nil
+    @chat_buffer : Bytes = Bytes.new(1024)
+    # Follow the conversation: the last entry's place in the scroll, and
+    # whether to bring it to the top of the view.
+    @chat_last_top : Float64 = 0.0
+    @chat_follow : Bool = false
+
+    def initialize(@coach : Coach?, @coach_off_note : String? = nil)
+      @face = CoachFace.new
+    end
+
+    # Brings the newest entry's top to the top of the view on the next
+    # draw, so a long reply starts where the reader is looking.
+    def follow! : Nil
+      @chat_follow = true
+    end
+
+    # The coach's column, `width` by `height` points. On a narrow window
+    # (`narrow`) the line under the input goes: there is no room for it.
+    def draw(screen : Cui::Frame, width : Int32, height : Number, narrow : Bool) : Nil
+      # A long comment used to grow the balloon until the input fell off
+      # the window. The balloon's height is measured (one frame behind,
+      # which settles instantly), the messages get what is left of the
+      # column, and a balloon past the cap scrolls inside itself.
+      @width = width
+      balloon_h = @balloon_h
+      capped = balloon_h > BALLOON_CAP
+      messages_h = (height.to_f32 - (balloon_h - 66.0)).clamp(90.0, height.to_f32)
+
+      screen.fixed_box(LibCui::Dir::Column, width, gap: 10) do
+        screen.row(gap: 10, align: 1) do
+          @face.draw(screen)
+          screen.fixed_box(LibCui::Dir::Column, width - 78, gap: 0) do
+            screen.card(pad_x: 12, pad_y: 9) do
+              if capped
+                screen.scroll(id: "balloon", height: BALLOON_CAP) do
+                  draw_balloon(screen)
+                end
+              else
+                draw_balloon(screen)
+              end
+              @balloon_h = screen.last_rect.h.to_f64
+            end
+          end
+          # The coach's words: select and copy in a dialog.
+          if copy_source.call
+            if screen.icon_button(Cui::CUI_ICON_COPY, Lang.t("Copy the coach's text"))
+              fill_copy_buffer
+              @copy_open = true
+            end
+          end
+        end
+        screen.card(pad: 12) do
+          screen.scroll(id: "chat", height: messages_h) do
+            messages = @coach.try(&.messages)
+            if messages && !messages.empty?
+              draw_messages(screen, messages)
+            else
+              draw_placeholder(screen, width, height)
+            end
+          end
+        end
+        draw_input(screen, narrow)
+      end
+    end
+
+    # The copy dialog, when it is open.
+    def draw_copy_dialog(screen : Cui::Frame) : Nil
+      return unless @copy_open
+
+      screen.dialog(Lang.t("Copy the coach's text"), pointerof(@copy_open)) do
+        result = screen.code_editor("coach-copy", @copy_buffer, height: 420.0_f32)
+        @copy_selection_text = selection_text(result)
+        screen.dialog_footer do
+          screen.spacer
+          # Selecting text summons a button that copies exactly that;
+          # without the selection the button copies everything.
+          if text = @copy_selection_text
+            screen.copy_button(text, "coach-copy-selection")
+          end
+          if text = @copy_text
+            screen.copy_button(text, "coach-copy-all")
+          end
+          @copy_open = false if screen.button(Lang.t("Close"))
+        end
+      end
+    end
+
+    private def draw_balloon(screen : Cui::Frame) : Nil
+      if entry = balloon.call
+        content, markdown = entry
+        if markdown
+          screen.markdown("coach-balloon", content)
+        else
+          screen.text(content, color: screen.token_color(LibCui::Token::TextSecondary))
+        end
+        return
+      end
+
+      if @coach.try(&.thinking?)
+        screen.row(gap: 8) do
+          screen.spinner(12)
+          screen.text(Lang.t("reading the game…"), nowrap: true,
+            color: screen.token_color(LibCui::Token::TextMuted))
+        end
+      end
+    end
+
+    # The selection dialog's buffer, filled once per opening.
+    private def fill_copy_buffer : Nil
+      text = copy_source.call || return
+
+      @copy_text = text
+      # A long conversation outgrows the buffer: it grows with it.
+      if text.bytesize > @copy_buffer.size
+        @copy_buffer = Bytes.new(Math.max(text.bytesize, @copy_buffer.size * 2))
+      end
+      @copy_buffer.fill(0)
+      text.to_slice.copy_to(@copy_buffer)
+    end
+
+    # The editor's selection, as text. The editor reports its caret and
+    # the selection's other end as byte offsets into the buffer.
+    private def selection_text(result : LibCui::CodeEditorResult) : String?
+      return if result.anchor == result.cursor
+
+      from = {result.anchor, result.cursor}.min.clamp(0, @copy_buffer.size)
+      to = {result.anchor, result.cursor}.max.clamp(from, @copy_buffer.size)
+      to > from ? String.new(@copy_buffer[from, to - from]) : nil
+    end
+
+    private def draw_messages(screen : Cui::Frame, messages : Array(Coach::ChatMessage)) : Nil
+      screen.fixed_box(LibCui::Dir::Column, @width - 24, gap: 12) do
+        messages.each_with_index do |message, index|
+          # Where the last entry starts, in content coordinates: the
+          # bottom of whatever came before it, plus the gap between
+          # entries. Rectangles are in screen coordinates, so the scroll's
+          # own offset has to come back on.
+          if index == messages.size - 1 && index > 0
+            previous = screen.last_rect
+            @chat_last_top = (previous.y + previous.h + 12 + screen.scroll_offset("chat")).to_f64
+          end
+          if message.role == "user"
+            # The player's words sit on the right, on a chip tinted with
+            # the accent, so the two voices are unmistakable at a glance.
+            screen.row(align: 3) do
+              screen.row(background_color: USER_BUBBLE, radius: 9.0_f32,
+                pad_x: 10, pad_y: 7, gap: 0) do
+                screen.text(message.content,
+                  color: screen.token_color(LibCui::Token::Foreground))
+              end
+            end
+          elsif message.role == "error"
+            screen.text(message.content, color: screen.token_color(LibCui::Token::Warning))
+          else
+            screen.markdown("coach-#{index}", message.content)
+          end
+        end
+        if @coach.try(&.thinking?)
+          screen.row(gap: 8) do
+            screen.spinner(14)
+            screen.text("thinking…", nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
+          end
+        end
+      end
+
+      # Asked or answered: bring the newest entry's top to the top of the
+      # view, so a long reply starts where the reader is looking.
+      if @chat_follow
+        screen.scroll_to("chat", messages.size > 1 ? @chat_last_top : 0.0)
+        @chat_follow = false
+      end
+    end
+
+    private def draw_placeholder(screen : Cui::Frame, width : Int32, height : Number) : Nil
+      if @coach
+        screen.fixed_box(LibCui::Dir::Column, width - 24, gap: 10, height: height.to_f32 - 24) do
+          if @coach.try(&.thinking?)
+            screen.spacer
+            screen.row(gap: 8) do
+              screen.spinner(14)
+              screen.text("thinking…", nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
+            end
+            screen.spacer
+          else
+            screen.spacer
+            screen.icon(Cui::CUI_ICON_MESSAGE_SQUARE, 26)
+            screen.text(placeholder_title)
+            screen.text(placeholder_body, color: screen.token_color(LibCui::Token::TextMuted))
+            screen.spacer
+          end
+        end
+      else
+        screen.fixed_box(LibCui::Dir::Column, width - 24, gap: 10, height: height.to_f32 - 24) do
+          screen.spacer
+          screen.icon(Cui::CUI_ICON_MESSAGE_SQUARE, 26)
+          screen.text(Lang.t("The coach is off."))
+          screen.text(Lang.t("%{note}: set --llm-base-url and --llm-model, or --llm-provider jimmy for the free chatjimmy.ai coach (see --help), in ~/.config/chessclub/config.yml or the environment.", note: coach_off_note || Lang.t("no endpoint configured")),
+            color: screen.token_color(LibCui::Token::TextMuted))
+          screen.spacer
+        end
+      end
+    end
+
+    private def draw_input(screen : Cui::Frame, narrow : Bool) : Nil
+      coach = @coach
+      if coach
+        screen.row(gap: 6) do
+          result = screen.text_input("chat-input", @chat_buffer, input_hint, grow: true)
+          clicked = screen.icon_button(Cui::CUI_ICON_SEND, "Send")
+          if (result.submitted? || clicked) && !coach.thinking?
+            length = @chat_buffer.index(0_u8) || @chat_buffer.size
+            coach.ask(String.new(@chat_buffer[0, length]))
+            @chat_buffer.fill(0_u8)
+            follow!
+          end
+        end
+        screen.text(note_line.call, nowrap: true,
+          color: screen.token_color(LibCui::Token::TextMuted)) unless narrow
+      else
+        screen.row(gap: 6) do
+          screen.text_input("chat-input", @chat_buffer, input_hint, disabled: true, grow: true)
+          screen.icon_button(Cui::CUI_ICON_SEND, "Send (the coach is off)", disabled: true)
+        end
+      end
+    end
+  end
+end
