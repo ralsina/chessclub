@@ -134,6 +134,8 @@ your `$PATH`.
 shards install
 shards build
 ./bin/chessclub            # your latest games, if `user` is set
+                            # with no user anywhere: a welcome screen
+                            # asks who you are and saves it
 ./bin/chessclub --demo     # the Immortal Game, ready to review
 ./bin/chessclub game.pgn   # a PGN file
 ```

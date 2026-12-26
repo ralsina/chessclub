@@ -24,6 +24,10 @@ module Chessclub
     @note : String? = nil
     @saved : Bool = false
     @on_save : Values -> Nil
+    # The first run calls the screen a welcome; the hint line above the
+    # fields says what to do with it.
+    property title : String = Lang.t("Settings")
+    property hint : String? = nil
 
     def initialize(user : String, source : String, depth : Int32, pieces_name : String,
                    language : String, coach : Coach::Config?, &on_save : Values -> Nil)
@@ -69,83 +73,93 @@ module Chessclub
     # Draws the screen. :back when the player asked to leave.
     def frame(screen : Cui::Frame) : Symbol
       back = false
+      viewport = screen.viewport_size
       screen.column(pad: 20, gap: 14) do
         screen.row(gap: 12, align: 1) do
-          screen.heading(Lang.t("Settings"), 3)
+          screen.heading(title, 3)
           screen.spacer
         end
-
-        screen.row(gap: 12, align: 1) do
-          screen.text(Lang.t("Games"), size: 12, nowrap: true,
-            color: screen.token_color(LibCui::Token::TextMuted))
-        end
-        screen.row(gap: 12, align: 1) do
-          label(screen, Lang.t("username"))
-          screen.text_input("settings-user", @user_buf, "ralsina", grow: true)
-        end
-        screen.row(gap: 12, align: 1) do
-          label(screen, Lang.t("site"))
-          pick_site(screen)
+        if text = hint
+          screen.text(text, color: screen.token_color(LibCui::Token::TextSecondary))
         end
 
-        screen.row(gap: 12, align: 1) do
-          screen.text(Lang.t("Coach"), size: 12, nowrap: true,
-            color: screen.token_color(LibCui::Token::TextMuted))
-        end
-        screen.row(gap: 12, align: 1) do
-          label(screen, Lang.t("provider"))
-          pick_provider(screen)
-        end
-        screen.row(gap: 12, align: 1) do
-          label(screen, "endpoint")
-          screen.text_input("settings-base", @base_buf, "https://api.z.ai/api/coding/paas/v4", grow: true)
-        end
-        screen.row(gap: 12, align: 1) do
-          label(screen, Lang.t("model"))
-          screen.text_input("settings-model", @model_buf, "glm-5.3-flash", grow: true)
-        end
-        screen.row(gap: 12, align: 1) do
-          label(screen, Lang.t("api key"))
-          screen.text_input("settings-key", @key_buf, "the endpoint's key", grow: true)
-        end
+        # The fields go in a scroll: on a short window the Save button is
+        # otherwise below the fold, which a first run cannot afford.
+        screen.scroll(id: "settings", height: viewport.y - 120) do
+          screen.column(gap: 14) do
+            screen.row(gap: 12, align: 1) do
+              screen.text(Lang.t("Games"), size: 12, nowrap: true,
+                color: screen.token_color(LibCui::Token::TextMuted))
+            end
+            screen.row(gap: 12, align: 1) do
+              label(screen, Lang.t("username"))
+              screen.text_input("settings-user", @user_buf, "ralsina", grow: true)
+            end
+            screen.row(gap: 12, align: 1) do
+              label(screen, Lang.t("site"))
+              pick_site(screen)
+            end
 
-        screen.row(gap: 12, align: 1) do
-          screen.text(Lang.t("Engine & pieces"), size: 12, nowrap: true,
-            color: screen.token_color(LibCui::Token::TextMuted))
-        end
-        screen.row(gap: 12, align: 1) do
-          label(screen, Lang.t("depth"))
-          screen.text_input("settings-depth", @depth_buf, "12", grow: true)
-        end
-        screen.row(gap: 12, align: 1) do
-          label(screen, Lang.t("pieces"))
-          pick_pieces(screen)
-        end
-        screen.row(gap: 12, align: 1) do
-          label(screen, Lang.t("language"))
-          pick_language(screen)
-        end
+            screen.row(gap: 12, align: 1) do
+              screen.text(Lang.t("Coach"), size: 12, nowrap: true,
+                color: screen.token_color(LibCui::Token::TextMuted))
+            end
+            screen.row(gap: 12, align: 1) do
+              label(screen, Lang.t("provider"))
+              pick_provider(screen)
+            end
+            screen.row(gap: 12, align: 1) do
+              label(screen, "endpoint")
+              screen.text_input("settings-base", @base_buf, "https://api.z.ai/api/coding/paas/v4", grow: true)
+            end
+            screen.row(gap: 12, align: 1) do
+              label(screen, Lang.t("model"))
+              screen.text_input("settings-model", @model_buf, "glm-5.3-flash", grow: true)
+            end
+            screen.row(gap: 12, align: 1) do
+              label(screen, Lang.t("api key"))
+              screen.text_input("settings-key", @key_buf, "the endpoint's key", grow: true)
+            end
 
-        screen.spacer
-        screen.row(gap: 12, align: 1) do
-          screen.spacer
-          if screen.button(Lang.t("Save"), variant: LibCui::ButtonVariant::Primary)
-            apply_depth
-            SettingsScreen.save_config(values)
-            @on_save.call(values)
-            @note = Lang.t("saved ✓")
-            @saved = true
+            screen.row(gap: 12, align: 1) do
+              screen.text(Lang.t("Engine & pieces"), size: 12, nowrap: true,
+                color: screen.token_color(LibCui::Token::TextMuted))
+            end
+            screen.row(gap: 12, align: 1) do
+              label(screen, Lang.t("depth"))
+              screen.text_input("settings-depth", @depth_buf, "12", grow: true)
+            end
+            screen.row(gap: 12, align: 1) do
+              label(screen, Lang.t("pieces"))
+              pick_pieces(screen)
+            end
+            screen.row(gap: 12, align: 1) do
+              label(screen, Lang.t("language"))
+              pick_language(screen)
+            end
+
+            screen.spacer
+            screen.row(gap: 12, align: 1) do
+              screen.spacer
+              if screen.button(Lang.t("Save"), variant: LibCui::ButtonVariant::Primary)
+                apply_depth
+                SettingsScreen.save_config(values)
+                @on_save.call(values)
+                @note = Lang.t("saved ✓")
+                @saved = true
+              end
+              if note = @note
+                screen.text(note, size: 12,
+                  color: screen.token_color(LibCui::Token::TextSecondary))
+              end
+            end
+            screen.row(gap: 12, align: 1) do
+              screen.spacer
+              screen.text(Lang.t("back to the games without saving:"), size: 12,
+                color: screen.token_color(LibCui::Token::TextMuted))
+              back ||= screen.button(Lang.t("back"))
+            end
           end
-          if note = @note
-            screen.text(note, size: 12,
-              color: screen.token_color(LibCui::Token::TextSecondary))
-          end
-        end
-        screen.row(gap: 12, align: 1) do
-          screen.spacer
-          screen.text(Lang.t("back to the games without saving:"), size: 12,
-            color: screen.token_color(LibCui::Token::TextMuted))
-          back ||= screen.button(Lang.t("back"))
         end
       end
 

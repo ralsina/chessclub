@@ -29,7 +29,7 @@ module Chessclub
       @worker = Fiber::ExecutionContext::Parallel.new("picker", 1)
       @import_buffer = Bytes.new(16384)
       @mark = PieceMark.new(PieceSet.open(PieceSet::BUNDLED), Piece.from_fen('N'))
-      fetch
+      fetch unless @user.empty?
     end
 
     def user : String
@@ -58,8 +58,11 @@ module Chessclub
       @source == "lichess" ? "lichess" : "chess.com"
     end
 
-    # Asks for the player's latest games; nothing waits for it.
+    # Asks for the player's latest games; nothing waits for it. Nobody
+    # to ask for yet: the empty state below stands in.
     private def fetch : Nil
+      return if @user.empty?
+
       @games = nil
       @failed = nil
       @lock.synchronize do
@@ -93,7 +96,7 @@ module Chessclub
     end
 
     private def loading? : Bool
-      @games.nil? && @failed.nil?
+      !@user.empty? && @games.nil? && @failed.nil?
     end
 
     # Takes in whatever the fetch finished with.
@@ -116,7 +119,7 @@ module Chessclub
         Fonts.title(screen, "Chessclub")
         screen.spacer
         screen.spinner(16) if loading?
-        screen.badge("@#{@user.downcase}", tone: LibCui::Tone::Info)
+        screen.badge("@#{@user.downcase}", tone: LibCui::Tone::Info) unless @user.empty?
         @settings_requested = true if screen.icon_button(Cui::CUI_ICON_SETTINGS, Lang.t("Settings"))
         screen.badge("v#{VERSION}", tone: LibCui::Tone::Neutral)
       end
@@ -139,7 +142,20 @@ module Chessclub
     end
 
     private def draw_games(screen : Cui::Frame) : Nil
-      if failed = @failed
+      if @user.empty?
+        # The first run, before anyone has been named: say what is
+        # missing and offer the way to fix it.
+        screen.column(gap: 8, height: 120) do
+          screen.spacer
+          screen.text(Lang.t("No username yet."), size: 14)
+          screen.row(gap: 10, align: 1) do
+            @settings_requested = true if screen.button(Lang.t("Open settings"), variant: LibCui::ButtonVariant::Primary)
+            screen.text(Lang.t("Your games come from chess.com or lichess, whichever the settings say."),
+              color: screen.token_color(LibCui::Token::TextMuted))
+          end
+          screen.spacer
+        end
+      elsif failed = @failed
         screen.alert(Lang.t("Could not fetch the games"), failed, tone: LibCui::Tone::Warning)
       elsif loading?
         screen.row(gap: 8) do

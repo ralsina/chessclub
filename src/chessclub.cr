@@ -303,13 +303,13 @@ module Chessclub
         run_trends_demo(app, pieces, depth, coach, user, engine_of(options))
       elsif options.bool?("--demo") || options.string?("<pgn>")
         run_one_review(app, options, pieces, depth, coach, user)
-      elsif user
-        shell = Shell.new(user, pieces, depth, coach, source_of(options),
+      else
+        # Nobody named yet: the shell opens on the welcome screen instead
+        # of exiting, and the games list waits for a name.
+        shell = Shell.new(user || "", pieces, depth, coach, source_of(options),
           engine_preference: engine_of(options))
         app.run { |screen| shell.frame(screen) }
         shell.close
-      else
-        abort "no game to open: give a PGN file, --demo, or a chess.com user\n\n#{USAGE}"
       end
     ensure
       app.close
@@ -417,11 +417,16 @@ module Chessclub
   class Shell
     @settings : SettingsScreen? = nil
     @pieces_name : String
+    # A first launch with nobody named: the settings screen stands in
+    # for the games list until a name is saved.
+    @onboarding : Bool
 
     def initialize(@user : String, @pieces : PieceSet, @depth : Int32, @coach : Coach::Config?,
                    @source : String = "chesscom", @pieces_name : String = PieceSet::BUNDLED,
                    @engine_preference : String = "auto")
+      @onboarding = @user.empty?
       @picker = Picker.new(@user, @source)
+      @settings = welcome_settings if @onboarding
     end
 
     def frame(screen : Cui::Frame) : Nil
@@ -465,10 +470,27 @@ module Chessclub
       @trends = nil
     end
 
-    private def open_settings : Nil
-      @settings = SettingsScreen.new(@user, @source, @depth, @pieces_name, Lang.code, @coach) do |values|
+    # A settings screen with the welcome title on the first run; the
+    # block lands on the games list once a name is saved.
+    private def welcome_settings : SettingsScreen
+      SettingsScreen.new(@user, @source, @depth, @pieces_name, Lang.code, @coach) do |values|
         apply_settings(values)
+        # On the first run a saved name is the whole point of the screen:
+        # land on the games list instead of asking to leave it.
+        if @onboarding
+          @onboarding = false
+          @settings = nil
+        end
+      end.tap do |settings|
+        if @onboarding
+          settings.title = Lang.t("Welcome to Chessclub")
+          settings.hint = Lang.t("Who are you on chess.com or lichess? Name yourself, tune the rest, and Save — your games list opens.")
+        end
       end
+    end
+
+    private def open_settings : Nil
+      @settings = welcome_settings
     end
 
     # What the settings screen saved: the in-memory values move over so

@@ -4,11 +4,10 @@ Audit snapshot as of `fbd1e75` (`crystal spec`: 140/140 passing, `bin/test-c`: O
 
 ## Status
 
-Second pass, 2026-12-26. Fixed: **1, 2, 4, 6, 7, 8, 11, 12, 14, 15, 16, 18, 19**, and the wasted half of **9** (the games list is only fetched again when the user or the site changed). **10** is fixed too: the mover now comes from the game's starting position, not from ply parity.
+Second pass, 2026-12-26. Fixed: **1, 2, 4, 5, 6, 7, 8, 11, 12, 14, 15, 16, 18, 19**, and the wasted half of **9** (the games list is only fetched again when the user or the site changed). **10** is fixed too: the mover now comes from the game's starting position, not from ply parity. **5** landed after all: a bare launch opens a welcome settings screen, and saving a name leads to the games list.
 
 Not done, on purpose:
 
-- **5** (no user configured): opening a settings screen instead of exiting is a feature, not a fix.
 - **9**, the rest (one shared worker pool, contexts shut down on close): a refactor of how every worker is made.
 - **13**: not a bug. Depth 0 is reachable through `--depth` and the config file; only a dead ternary went.
 - **17** (split `src/chessclub.cr`): a refactor.
