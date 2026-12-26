@@ -429,65 +429,54 @@ module Chessclub
     end
   end
 
-  # The coach's face: a little robot, drawn rather than fetched, so it
-  # exists even with no piece set or icon font to lean on.
   # The player's speech bubble in the chat: the accent, well diluted.
   USER_BUBBLE = LibCui::Color.new(r: 245_u8, g: 158_u8, b: 11_u8, a: 26_u8)
 
-  class RobotFace
-    SIZE  = 28
-    SHELL = LibCui::Color.new(r: 245_u8, g: 158_u8, b: 11_u8, a: 255_u8)
-    DARK  = LibCui::Color.new(r: 34_u8, g: 30_u8, b: 24_u8, a: 255_u8)
+  # The coach's face, an image riding in the binary like the fonts do
+  # and unpacked to the cache on first use, because the texture loader
+  # reads paths.
+  class CoachFace
+    SIZE  = 44
+    IMAGE = {{ read_file("#{__DIR__}/../assets/coach/face.png") }}
 
     PAINT = ->(ui : Pointer(Void), rect : LibCui::Rect, user : Void*) {
-      face = Box(RobotFace).unbox(user)
+      face = Box(CoachFace).unbox(user)
       face.paint(ui, rect)
     }
 
     @box : Void* = Pointer(Void).null
-
-    def box : Void*
-      @box
-    end
+    @texture : LibCui::Texture? = nil
 
     def initialize
       @box = Box.box(self)
     end
 
+    def box : Void*
+      @box
+    end
+
     def draw(screen : Cui::Frame) : Nil
-      screen.canvas("robot-face", SIZE, SIZE, PAINT, box)
+      screen.canvas("coach-face", SIZE, SIZE, PAINT, box)
+    end
+
+    # The image's file, written next to the piece images once.
+    def self.path : String
+      dir = File.join(ENV["XDG_CACHE_HOME"]? || File.join(ENV["HOME"], ".cache"), "chessclub", "coach")
+      file = File.join(dir, "face.png")
+      unless File.exists?(file)
+        Dir.mkdir_p(dir)
+        File.write(file, IMAGE)
+      end
+      file
     end
 
     protected def paint(ui : Pointer(Void), rect : LibCui::Rect) : Nil
-      plain = LibCui::Corners.new
-      round = LibCui::Corners.new(tl: 5, tr: 5, br: 5, bl: 5)
+      texture = @texture ||= LibCui.image_load_scaled(ui, CoachFace.path, 96, 96)
+      return if texture.nil? || texture.zero?
 
-      # the antenna
-      LibCui.draw_rect(ui, LibCui::Rect.new(
-        x: rect.x + rect.w * 0.46, y: rect.y, w: rect.w * 0.08, h: rect.h * 0.22,
-      ), plain, SHELL)
-      LibCui.draw_rect(ui, LibCui::Rect.new(
-        x: rect.x + rect.w * 0.34, y: rect.y, w: rect.w * 0.32, h: rect.h * 0.12,
-      ), round, SHELL)
-
-      # the head, with a mouth slot and two eyes
-      LibCui.draw_rect(ui, LibCui::Rect.new(
-        x: rect.x + rect.w * 0.04, y: rect.y + rect.h * 0.18,
-        w: rect.w * 0.92, h: rect.h * 0.78,
-      ), LibCui::Corners.new(tl: 8, tr: 8, br: 8, bl: 8), SHELL)
-      eye_w = rect.w * 0.16
-      eye_h = rect.h * 0.22
-      eye_y = rect.y + rect.h * 0.40
-      LibCui.draw_rect(ui, LibCui::Rect.new(
-        x: rect.x + rect.w * 0.22, y: eye_y, w: eye_w, h: eye_h,
-      ), LibCui::Corners.new(tl: 2, tr: 2, br: 2, bl: 2), DARK)
-      LibCui.draw_rect(ui, LibCui::Rect.new(
-        x: rect.x + rect.w * 0.62, y: eye_y, w: eye_w, h: eye_h,
-      ), LibCui::Corners.new(tl: 2, tr: 2, br: 2, bl: 2), DARK)
-      LibCui.draw_rect(ui, LibCui::Rect.new(
-        x: rect.x + rect.w * 0.30, y: rect.y + rect.h * 0.72,
-        w: rect.w * 0.40, h: rect.h * 0.10,
-      ), LibCui::Corners.new(tl: 2, tr: 2, br: 2, bl: 2), DARK)
+      whole = LibCui::Rect.new(x: 0, y: 0, w: 1, h: 1)
+      plain = LibCui::Color.new(r: 255_u8, g: 255_u8, b: 255_u8, a: 255_u8)
+      LibCui.draw_image(ui, texture, rect, whole, LibCui::Corners.new, plain)
     end
   end
 
@@ -603,7 +592,7 @@ module Chessclub
     @copy_selection_text : String? = nil
     @eval_bar = EvalBar.new
     @mark : PieceMark
-    @robot : RobotFace
+    @face : CoachFace
     @captured_w : CapturedRow
     @captured_b : CapturedRow
     @material_lead : Int32 = 0
@@ -637,7 +626,7 @@ module Chessclub
       @openings.start(@game)
       @layout = Layout.of(WINDOW_WIDTH, WINDOW_HEIGHT)
       @mark = PieceMark.new(@pieces, Piece.from_fen('N'))
-      @robot = RobotFace.new
+      @face = CoachFace.new
       @captured_w = CapturedRow.new(@pieces, Side::White)
       @captured_b = CapturedRow.new(@pieces, Side::Black)
       @chat_buffer = Bytes.new(1024)
@@ -849,7 +838,7 @@ module Chessclub
       screen.column(pad: 20, height: viewport.y.to_i - 56) do
         screen.spacer
         screen.row(gap: 14, align: 1) do
-          @robot.draw(screen)
+          @face.draw(screen)
           screen.spinner(18)
           screen.text(ready_stage, nowrap: true,
             color: screen.token_color(LibCui::Token::TextSecondary))
@@ -1654,7 +1643,7 @@ module Chessclub
 
       screen.fixed_box(LibCui::Dir::Column, @layout.chat_w, gap: 10) do
         screen.row(gap: 10, align: 1) do
-          @robot.draw(screen)
+          @face.draw(screen)
           screen.fixed_box(LibCui::Dir::Column, @layout.chat_w - 78, gap: 0) do
             screen.card(pad_x: 12, pad_y: 9) do
               if capped
