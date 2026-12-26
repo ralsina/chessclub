@@ -1170,7 +1170,7 @@ module Chessclub
 
       @graph.show(@verdicts, EvalGraph.turning_points(@judgements))
       @graph.current = @game.ply
-      screen.text(Lang.t("Evaluation — White above, Black below; a dot marks a turning point"),
+      screen.text(Lang.t("Evaluation · dots mark the turning points"),
         size: 12, nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
       screen.card(pad: 8) do
         width = @layout.game_w - 20
