@@ -16,6 +16,7 @@ require "./llm"
 require "./proxy"
 require "./coach_panel"
 require "./trends_screen"
+require "./preheat"
 require "./picker"
 
 # Chessclub: a chess board with your games on it, to step through them.
@@ -27,6 +28,7 @@ module Chessclub
       chessclub (--demo | --trends-demo) [--pieces=<set>] [--depth=<plies>] [--engine=<which>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--lang=<code>] [--no-coach] [--print-config]
       chessclub <pgn> [--pieces=<set>] [--depth=<plies>] [--engine=<which>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--lang=<code>] [--no-coach] [--print-config]
       chessclub [--user=<name>] [--source=<site>] [--pieces=<set>] [--depth=<plies>] [--engine=<which>] [--width=<points>] [--height=<points>] [--llm-provider=<p>] [--llm-base-url=<url>] [--llm-model=<model>] [--llm-api-key=<key>] [--lang=<code>] [--no-coach] [--print-config]
+      chessclub --preheat [--user=<name>] [--source=<site>] [--depth=<plies>] [--engine=<which>] [--lang=<code>]
       chessclub --list-pieces
       chessclub [--lang=<code>] [--engine=<which>] [--print-config]
       chessclub -h | --help
@@ -37,6 +39,11 @@ module Chessclub
       --version        Show version.
       --demo           Open with a sample game.
       --trends-demo    Open the trends view on a sample of games.
+      --preheat        No window: fetch the latest 10 games and judge
+                       them with the engine, unattended, so reviews and
+                       the trends view later open from the cache. Exits
+                       0 when they are all judged, 1 when they could not
+                       be.
       --pieces=<set>   The piece set to draw with: one of your own sets,
                        or the bundled one (default: staunty).
       --list-pieces    Name the piece sets that can be drawn, and exit.
@@ -280,10 +287,33 @@ module Chessclub
     app.run { |screen| window.frame(screen) }
   end
 
+  # The unattended pre-heat: judge the latest games now so opening them
+  # later costs nothing. Headless: no window is ever built.
+  private def self.run_preheat(options : Docopt::ConfigOptions) : Int32
+    user = options.string?("--user") || ""
+    if user.empty?
+      STDERR.puts Lang.t("no user to preheat: give --user=<name>, or set user in the config")
+      return 1
+    end
+
+    source = source_of(options)
+    begin
+      summaries = source == "lichess" ? Lichess.latest(user, limit: 10) : Chesscom.latest(user)
+    rescue error
+      STDERR.puts "chessclub: #{error.message}"
+      return 1
+    end
+    Preheat.run(summaries.first(10), user, engine_of(options), int_setting(options, "--depth"))
+  end
+
   private def self.run_with(options : Docopt::ConfigOptions) : Nil
     if options.bool?("--list-pieces")
       puts PieceSet.available.join("\n")
       return
+    end
+
+    if options.bool?("--preheat")
+      exit run_preheat(options)
     end
 
     Lang.code = options.string?("--lang")

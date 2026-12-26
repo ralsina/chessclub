@@ -137,6 +137,8 @@ shards build
                             # with no user anywhere: a welcome screen
                             # asks who you are and saves it
 ./bin/chessclub --demo     # the Immortal Game, ready to review
+./bin/chessclub --preheat  # judge the latest 10 games now, unattended,
+                           # so reviews and trends open from the cache
 ./bin/chessclub game.pgn   # a PGN file
 ```
 
