@@ -28,6 +28,11 @@ module Chessclub
       end
     end
 
+    # How far under its best move, in pawns, the opponent may wander —
+    # an engine at a fixed depth answers a position the same way every
+    # time, which makes for a very short repertoire.
+    WANDER = {Difficulty::Easy => 1.5, Difficulty::Club => 0.5, Difficulty::Full => 0.15}
+
     # The engine's answer never lands faster than this, so its move
     # reads as a move and not as a flicker.
     MOVE_DELAY = 0.5.seconds
@@ -99,9 +104,11 @@ module Chessclub
     # A move was played and the opponent has not had its word on it yet;
     # moves played while it talks wait and are answered together.
     @remark_due : Bool = false
+    @random : Random
 
     def initialize(@pieces : PieceSet, @depth : Int32, @engine_preference : String, @user : String,
-                   @coach_config : Coach::Config? = nil)
+                   @coach_config : Coach::Config? = nil, seed : UInt64? = nil)
+      @random = seed ? Random.new(seed) : Random.new
       @mark = PieceMark.new(pieces, Piece.from_fen('N'))
       @game = fresh_game
       @panel = CoachPanel.new(nil)
@@ -186,6 +193,10 @@ module Chessclub
     # The engine owes a move: thinking, or holding one for the delay.
     def waiting? : Bool
       @thinking || !@held.nil?
+    end
+
+    # The opponent's strength, for the games to come.
+    def difficulty=(@difficulty : Difficulty) : Nil
     end
 
     # Take the given colour and start over.
@@ -372,8 +383,7 @@ module Chessclub
       # A real engine names legal moves for its own side; a line that
       # is not playable is skipped, and an answer with none left ends
       # the game rather than looping on it.
-      line = evaluation.lines.find { |candidate| @game.position.from_uci(candidate.move) }
-      if move = line.try { |playable| @game.position.from_uci(playable.move) }
+      if move = choose_move(evaluation.lines)
         browsing = @game.ply < @game.size
         @game.goto(@game.size)
         @game.play(move)
@@ -389,6 +399,28 @@ module Chessclub
         @remark_due = true
       end
       start_engine_turn unless @over || @game.position.side_to_move == @my_side
+    end
+
+    # The move the opponent plays: one of its good ones, not always the
+    # best. Only playable lines count; those within the strength's
+    # wander of the best are candidates, the best of them the likeliest.
+    private def choose_move(lines : Array(Line)) : Move?
+      side = opponent_side
+      playable = lines.select { |line| @game.position.from_uci(line.move) }
+      return playable.first?.try { |line| @game.position.from_uci(line.move) } if playable.size < 2
+
+      best = playable.max_of(&.score.for(side).pawns)
+      candidates = playable.select do |line|
+        best - line.score.for(side).pawns <= WANDER[@difficulty]
+      end
+      candidates = [playable.first] if candidates.empty?
+      # First choice weighs 1, the next 1/2, then 1/3: better stays likelier.
+      roll = @random.rand * (1..candidates.size).sum { |rank| 1.0 / rank }
+      candidates.each_with_index do |line, index|
+        roll -= 1.0 / (index + 1)
+        return @game.position.from_uci(line.move) if roll <= 0
+      end
+      @game.position.from_uci(candidates.last.move)
     end
 
     # ------------------------------------------------------------------

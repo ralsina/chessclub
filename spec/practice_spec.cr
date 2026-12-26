@@ -11,8 +11,10 @@ module Chessclub
       "#{python} #{File.join(__DIR__, "fake_engine.py")}"
     end
 
+    # Seeded: the opponent wanders among its good moves, but the same
+    # way on every run.
     def self.screen : PracticeScreen
-      PracticeScreen.new(PieceSet.open(PieceSet::BUNDLED), 10, "auto", "ralsina")
+      PracticeScreen.new(PieceSet.open(PieceSet::BUNDLED), 10, "auto", "ralsina", seed: 42)
     end
 
     def self.drive(sut : PracticeScreen) : Nil
@@ -40,8 +42,10 @@ module Chessclub
         PracticeFixtures.click(sut, "e2", "e4")
         sut.game.moves.first?.should eq("e4")
         PracticeFixtures.drive(sut)
-        # The fake engine's best from the position after 1. e4.
-        sut.game.moves.should eq(["e4", "e5"])
+        # The fake engine's answer from the position after 1. e4: one
+        # of its good ones, with the player's move in front.
+        sut.game.moves.size.should eq(2)
+        sut.game.moves.first.should eq("e4")
         sut.game.ply.should eq(2)
       ensure
         ENV["CHESSCLUB_STOCKFISH"] = nil
@@ -59,13 +63,14 @@ module Chessclub
         PracticeFixtures.drive(sut)
         PracticeFixtures.click(sut, "f1", "c4")
         PracticeFixtures.drive(sut)
-        # The fake engine chose 3...g6; whatever it chose, the game is
-        # the player's and the PGN carries it whole.
+        # Whatever the engine answered, the game is the player's — its
+        # three moves on the odd plies — and the PGN carries it whole.
         sut.game.moves.size.should eq(6)
+        sut.game.moves.each_slice(2).map(&.first).to_a.should eq(["e4", "Qh5", "Bc4"])
 
         pgn = sut.to_pgn
         pgn.should contain("[White \"ralsina\"]")
-        pgn.should contain("g6 *")
+        pgn.should contain("#{sut.game.moves.last} *")
         back = Game.load(pgn)
         back.moves.should eq(sut.game.moves)
       ensure
