@@ -21,6 +21,7 @@ module Chessclub
     @provider : String
     @language : String
     @warmup : String
+    @mark : PieceMark
     @depth : Int32
     @note : String? = nil
     @saved : Bool = false
@@ -37,6 +38,7 @@ module Chessclub
       @source = source
       @language = Lang::NAMES.has_key?(language) ? language : "en"
       @warmup = warmup
+      @mark = PieceMark.new(PieceSet.open(PieceSet::BUNDLED), Piece.from_fen('N'))
       @depth_buf = buffer_of(depth.to_s)
       @depth = depth
       @pieces_name = pieces_name
@@ -78,18 +80,23 @@ module Chessclub
     def frame(screen : Cui::Frame) : Symbol
       back = false
       viewport = screen.viewport_size
+      # The bar every screen wears: the way out, the mark and the title —
+      # the welcome screen says its own thing in the same Fraunces.
+      screen.row(pad_left: 24, pad_right: 24, pad_top: 12, pad_bottom: 12, gap: 12) do
+        back = true if screen.icon_button(Cui::CUI_ICON_CHEVRON_LEFT, Lang.t("Back to the games"))
+        @mark.draw(screen)
+        Fonts.title(screen, title)
+        screen.spacer
+      end
+      screen.separator
       screen.column(pad: 20, gap: 14) do
-        screen.row(gap: 12, align: 1) do
-          screen.heading(title, 3)
-          screen.spacer
-        end
         if text = hint
           screen.text(text, color: screen.token_color(LibCui::Token::TextSecondary))
         end
 
         # The fields go in a scroll: on a short window the Save button is
         # otherwise below the fold, which a first run cannot afford.
-        screen.scroll(id: "settings", height: viewport.y - 120) do
+        screen.scroll(id: "settings", height: viewport.y - 150) do
           screen.column(gap: 14) do
             screen.row(gap: 12, align: 1) do
               screen.text(Lang.t("Games"), size: 12, nowrap: true,
@@ -160,12 +167,6 @@ module Chessclub
                 screen.text(note, size: 12,
                   color: screen.token_color(LibCui::Token::TextSecondary))
               end
-            end
-            screen.row(gap: 12, align: 1) do
-              screen.spacer
-              screen.text(Lang.t("back to the games without saving:"), size: 12,
-                color: screen.token_color(LibCui::Token::TextMuted))
-              back ||= screen.button(Lang.t("back"))
             end
           end
         end
@@ -265,7 +266,7 @@ module Chessclub
     # The label of one settings row, in a fixed slot: natural-width
     # labels made every input start at a different x.
     private def label(screen : Cui::Frame, text : String) : Nil
-      screen.fixed_box(LibCui::Dir::Row, 70, gap: 0) do
+      screen.fixed_box(LibCui::Dir::Row, 140, gap: 0) do
         screen.text(text, size: 12, nowrap: true,
           color: screen.token_color(LibCui::Token::TextMuted))
       end
