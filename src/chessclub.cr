@@ -400,10 +400,8 @@ module Chessclub
           @review = nil
         end
       elsif settings = @settings
-        if settings.frame(screen) == :back
-          @settings = nil
-          @picker = Picker.new(@user, @source)
-        end
+        # Left without saving: the list stands as it was.
+        @settings = nil if settings.frame(screen) == :back
       elsif picker = @picker
         if text = picker.frame(screen)
           @review = Window.new(Game.load(text), @pieces, @depth, @coach, backable: true, user: @user,
@@ -430,6 +428,9 @@ module Chessclub
     # same values merged into whatever else it holds.
     def apply_settings(values : SettingsScreen::Values) : Nil
       Lang.code = values.language
+      # The games list only depends on who and where: it is fetched
+      # again only when one of those moved.
+      list_moved = values.user != @user || values.source != @source
       @user = values.user
       @source = values.source
       @depth = values.depth
@@ -439,7 +440,7 @@ module Chessclub
       end
       @coach = Chessclub.coach_from(values.provider, values.base_url.presence,
         values.model.presence, values.api_key.presence)
-      @picker = Picker.new(@user, @source)
+      @picker = Picker.new(@user, @source) if list_moved
     end
   end
 
@@ -917,7 +918,7 @@ module Chessclub
         next unless move
 
         if captured = move.captured
-          if Review.mover_of(ply).white?
+          if Review.mover_of(ply, @game.white_moves_first?).white?
             by_white << captured
           else
             by_black << captured
@@ -1240,7 +1241,7 @@ module Chessclub
 
       screen.menu(@depth.zero? ? Lang.t("engine off") : Lang.t("%{engine} · depth %{n}", engine: engine_name, n: effective_depth(@depth))) do
         DEPTHS.each do |depth|
-          name = depth.zero? ? "engine off" : "depth #{depth}"
+          name = "depth #{depth}"
           set_depth(depth) if screen.menu_item(name, checked: depth == @depth)
         end
       end
@@ -1301,7 +1302,7 @@ module Chessclub
     # The two accuracy badges — chess.com shows one percentage per
     # player for a finished review — below the facts row.
     private def draw_accuracy(screen : Cui::Frame) : Nil
-      totals = Accuracy.game(@judgements, @game.size) || return
+      totals = Accuracy.game(@judgements, @game.size, @game.white_moves_first?) || return
 
       screen.row(gap: 8) do
         if white = totals.white
@@ -1740,6 +1741,10 @@ module Chessclub
       text = coach_copy_text || return
 
       @copy_text = text
+      # A long conversation outgrows the buffer: it grows with it.
+      if text.bytesize > @copy_buffer.size
+        @copy_buffer = Bytes.new(Math.max(text.bytesize, @copy_buffer.size * 2))
+      end
       @copy_buffer.fill(0)
       text.to_slice.copy_to(@copy_buffer)
     end
@@ -1848,8 +1853,9 @@ module Chessclub
       cached = @initial_time
       return cached if cached
 
-      computed = if (control = @game.time_control) && (match = control.match(/^\d+\+/))
-                   match[0].split("+")[0].to_i.to_f
+      # "300+2", and "600" for a game with no increment.
+      computed = if (control = @game.time_control) && (match = control.match(/^(\d+)(?:\+\d+)?$/))
+                   match[1].to_i.to_f
                  else
                    @game.clocks.compact_map { |clock| clock }.max? || 1.0
                  end

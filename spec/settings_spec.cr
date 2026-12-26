@@ -7,7 +7,7 @@ module Chessclub
     it "merges the settings into the config file, keeping other keys" do
       sandbox = File.join("/tmp", "chessclub-spec-#{Random.new.hex(6)}")
       Dir.mkdir_p(File.join(sandbox, "chessclub"))
-      File.write(File.join(sandbox, "chessclub", "config.yml"), "user: ralsina\nsource: chesscom\nsome_future_key: stays\n")
+      File.write(File.join(sandbox, "chessclub", "config.yml"), "user: ralsina\nsource: chesscom\nsome_future_key: 7\n")
       ENV["XDG_CONFIG_HOME"] = sandbox
 
       begin
@@ -24,7 +24,9 @@ module Chessclub
         data["depth"].as_s.should eq("14")
         data["llm-model"].as_s.should eq("glm-5.3-flash")
         data["lang"].as_s.should eq("es")
-        data["some_future_key"]?.try(&.as_s).should eq("stays")
+        # A value the screen does not own keeps its type: a plain number
+        # here used to raise a TypeCastError on Save.
+        data["some_future_key"]?.try(&.as_i).should eq(7)
       ensure
         ENV["XDG_CONFIG_HOME"] = nil
         system("rm -rf #{sandbox.inspect}")

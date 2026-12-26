@@ -120,6 +120,12 @@ module Chessclub
       @clocks[ply - 1]?
     end
 
+    # Whether White made the first move of the game: so in every game
+    # but one that starts from a position with Black to move.
+    def white_moves_first? : Bool
+      @start_fen.split(' ')[1]? != "b"
+    end
+
     # The time control as the player would say it — "5+2 blitz" — when
     # the headers name one (chess.com writes "300+2", "1/259200").
     # The raw TimeControl header ("300+2", "1/259200"), when there is one.
@@ -150,32 +156,22 @@ module Chessclub
       label
     end
 
+    # Nothing to say for a control the headers do not really give:
+    # "-" (no clock) and "?" are placeholders, not labels.
     def time_control_label : String?
       control = @headers["TimeControl"]? || return
       return "daily" if control.matches?(/^1\//)
 
-      if match = control.match(/^\d+\+\d+$/)
-        base = match[0].split('+')[0].to_i
-        increment = match[0].split('+')[1].to_i
+      # "300+2", and "600" for a game with no increment.
+      if match = control.match(/^(\d+)(?:\+(\d+))?$/)
+        base = match[1].to_i
+        increment = match[2]?.try(&.to_i) || 0
         label = (base % 60).zero? ? "#{base // 60}+#{increment}" : "#{base}s+#{increment}"
-        "#{label} #{time_class(base, increment)}"
+        "#{label} #{TimeClass.of(base, increment)}"
+      elsif control.matches?(/^[\d.+\-*:]+$/) || control == "?"
+        nil
       else
         control
-      end
-    end
-
-    # Which of chess.com's classes the control falls in, by the time a
-    # player could have over the game.
-    private def time_class(base : Int32, increment : Int32) : String
-      total = base + increment * 40
-      if total < 179
-        "bullet"
-      elsif total < 780
-        "blitz"
-      elsif total < 1800
-        "rapid"
-      else
-        "classical"
       end
     end
 

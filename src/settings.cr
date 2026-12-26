@@ -1,3 +1,4 @@
+require "yaml"
 require "./cui"
 require "./llm"
 require "./lang"
@@ -67,6 +68,7 @@ module Chessclub
 
     # Draws the screen. :back when the player asked to leave.
     def frame(screen : Cui::Frame) : Symbol
+      back = false
       screen.column(pad: 20, gap: 14) do
         screen.row(gap: 12, align: 1) do
           screen.heading(Lang.t("Settings"), 3)
@@ -143,11 +145,11 @@ module Chessclub
           screen.spacer
           screen.text(Lang.t("back to the games without saving:"), size: 12,
             color: screen.token_color(LibCui::Token::TextMuted))
-          screen.button(Lang.t("back"))
+          back ||= screen.button(Lang.t("back"))
         end
       end
 
-      screen.key_pressed?(LibCui::Key::Escape) ? :back : :stay
+      back || screen.key_pressed?(LibCui::Key::Escape) ? :back : :stay
     end
 
     def saved? : Bool
@@ -204,19 +206,25 @@ module Chessclub
              else
                {} of YAML::Any => YAML::Any
              end
-      merged = {} of String => String
+      # The file's own values stay as they are, a number or a boolean
+      # included: only what this screen owns is rewritten, as text.
+      merged = {} of String => YAML::Any
       data.each do |key, value|
-        merged[key.as_s] = value.as_s
+        merged[key.as_s] = value
       end
-      merged["user"] = values.user
-      merged["source"] = values.source
-      merged["depth"] = values.depth.to_s
-      merged["pieces"] = values.pieces_name
-      merged["llm-provider"] = values.provider
-      merged["llm-base-url"] = values.base_url
-      merged["llm-model"] = values.model
-      merged["llm-api-key"] = values.api_key
-      merged["lang"] = values.language
+      {
+        "user"         => values.user,
+        "source"       => values.source,
+        "depth"        => values.depth.to_s,
+        "pieces"       => values.pieces_name,
+        "llm-provider" => values.provider,
+        "llm-base-url" => values.base_url,
+        "llm-model"    => values.model,
+        "llm-api-key"  => values.api_key,
+        "lang"         => values.language,
+      }.each do |key, text|
+        merged[key] = YAML::Any.new(text)
+      end
 
       Dir.mkdir_p(File.dirname(path))
       File.write(path, merged.to_yaml)
@@ -233,7 +241,12 @@ module Chessclub
 
     private def buffer_of(text : String) : Bytes
       bytes = Bytes.new(BUF)
-      text.to_slice.copy_to(bytes)
+      # More text than the field holds is cut off, on a character's edge.
+      size = {text.bytesize, BUF - 1}.min
+      while size < text.bytesize && (text.byte_at(size) & 0xC0) == 0x80
+        size -= 1
+      end
+      text.to_slice[0, size].copy_to(bytes)
       bytes
     end
 

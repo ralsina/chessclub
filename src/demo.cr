@@ -12,7 +12,7 @@ module Chessclub
     [WhiteElo "?"]
     [BlackElo "?"]
     [TimeControl "-"]
-    [Termination "Unterminated"]
+    [Termination "Normal"]
     [ECO "C33"]
     [Opening "King's Gambit"]
     [Variation "Bishop's Gambit"]

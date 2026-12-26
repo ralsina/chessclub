@@ -316,7 +316,8 @@ module Chessclub
     @nodes : Int64 = 0
     @ply : Int32 = 0
     @i_depth : Int32 = 0
-    @stop : Bool = false
+    # Set on the window's thread, read inside the search.
+    @stop : Atomic(Bool) = Atomic(Bool).new(false)
     # When the current think() must stop, however deep it has got.
     @deadline : Time::Instant = Time.instant
     @stop_seen : Bool = false
@@ -344,7 +345,8 @@ module Chessclub
     @failure : String? = nil
     @lock : Mutex = Mutex.new
     @worker : Fiber::ExecutionContext::Parallel
-    @running : Bool = false
+    # Set on the search's thread, read on the window's.
+    @running : Atomic(Bool) = Atomic(Bool).new(false)
     @closed : Bool = false
 
     def initialize
@@ -366,9 +368,9 @@ module Chessclub
         @result = nil
         @failure = nil
       end
-      @stop = false
+      @stop.set(false)
       depth = depth.clamp(1, MAX_DEPTH)
-      @running = true
+      @running.set(true)
       @worker.spawn do
         begin
           evaluation = think(fen, depth)
@@ -376,7 +378,7 @@ module Chessclub
         rescue ex : Exception
           @lock.synchronize { @failure = ex.message || "the search failed" }
         end
-        @running = false
+        @running.set(false)
       end
     end
 
@@ -398,9 +400,9 @@ module Chessclub
     end
 
     private def wait_search_done : Nil
-      @stop = true
+      @stop.set(true)
       deadline = Time.instant + 30.seconds
-      while @running && Time.instant < deadline
+      while @running.get && Time.instant < deadline
         sleep 2.milliseconds
       end
     end
@@ -970,7 +972,7 @@ module Chessclub
       # Out of room, or out of time: a quiet stand-pat, or the abort
       # signal zero that faile uses.
       return eval_position if @ply >= MAX_PLY
-      if (@nodes & 4095).zero? && (@stop || Time.instant >= @deadline)
+      if (@nodes & 4095).zero? && (@stop.get || Time.instant >= @deadline)
         @stop_seen = true
         return 0
       end

@@ -390,10 +390,10 @@ module Chessclub
         end
 
         if (san = ply > 0 ? game.moves[ply - 1]? : nil) && (move = game.move_at(ply))
-          io << "\nThe player is looking at move #{ply}, #{san} (played by #{Review.mover_of(ply)}).\n"
+          io << "\nThe player is looking at move #{ply}, #{san} (played by #{Review.mover_of(ply, game.white_moves_first?)}).\n"
           io << judgement_line(judgements, comments, ply)
           if (verdict = verdicts[ply - 1]?) && !verdict.alternatives.empty?
-            io << top_moves_line(verdict, position, ply)
+            io << top_moves_line(verdict, position, ply, game.white_moves_first?)
           end
           io << "FEN before the move: #{position.fen}\n"
           position.play(move)
@@ -451,7 +451,7 @@ module Chessclub
     private def self.comments_line(game : Game, judgements : Hash(Int32, Judgement),
                                    verdicts : Hash(Int32, Verdict), position : Position,
                                    ply : Int32, san : String, move : Move) : String
-      mover = Review.mover_of(ply)
+      mover = Review.mover_of(ply, game.white_moves_first?)
       String.build do |io|
         io << "#{ply}| #{san} (#{mover.white? ? "White" : "Black"}"
         io << ", takes a #{move.captured.to_s.downcase}" if move.captured
@@ -564,12 +564,12 @@ module Chessclub
     # The engine's rated moves for the position, in SAN, each with how
     # the engine expects the line to run on — so the coach can explain
     # the tactical consequences, and can only suggest moves that exist.
-    private def self.top_moves_line(verdict : Verdict, position : Position, ply : Int32) : String
+    private def self.top_moves_line(verdict : Verdict, position : Position, ply : Int32, white_first : Bool) : String
       named = verdict.alternatives.compact_map do |line|
         candidate = position.from_uci(line.move)
         next unless candidate
 
-        detail = line.score.for(Review.mover_of(ply)).to_s
+        detail = line.score.for(Review.mover_of(ply, white_first)).to_s
         continuation = continuation_of(position, line)
         detail += ", then #{continuation}" unless continuation.empty?
         "#{San.of(position, candidate)} (#{detail})"

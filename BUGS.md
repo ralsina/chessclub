@@ -2,6 +2,20 @@
 
 Audit snapshot as of `fbd1e75` (`crystal spec`: 140/140 passing, `bin/test-c`: OK, `bin/ameba`: 53/53 passing).
 
+## Status
+
+Second pass, 2026-12-26. Fixed: **1, 2, 4, 6, 7, 8, 11, 12, 14, 15, 16, 18, 19**, and the wasted half of **9** (the games list is only fetched again when the user or the site changed). **10** is fixed too: the mover now comes from the game's starting position, not from ply parity.
+
+Not done, on purpose:
+
+- **5** (no user configured): opening a settings screen instead of exiting is a feature, not a fix.
+- **9**, the rest (one shared worker pool, contexts shut down on close): a refactor of how every worker is made.
+- **13**: not a bug. Depth 0 is reachable through `--depth` and the config file; only a dead ternary went.
+- **17** (split `src/chessclub.cr`): a refactor.
+- **20**: accepted for now, as noted below.
+
+Left as found: chess.com calls a 600-second control rapid where `TimeClass.of` calls it blitz (the boundary is 780 seconds there). Pre-existing and shared with the picker, so it was not touched.
+
 ---
 
 ## High
@@ -16,7 +30,7 @@ Audit snapshot as of `fbd1e75` (`crystal spec`: 140/140 passing, `bin/test-c`: O
 - **Problem:** `SettingsScreen.save_config` copies existing keys with `merged[key.as_s] = value.as_s`. If a user hand-edited `config.yml` with an unquoted number or boolean (e.g. `depth: 12`, which `docopt/config` explicitly supports), clicking **Save** raises `TypeCastError`. The file also relies on a transitive `require "yaml"` instead of requiring it directly.
 - **Fix:** Add `require "yaml"` to `src/settings.cr`, and preserve raw `YAML::Any` values (or convert with `value.to_s` / merge on `Hash(String, YAML::Any)`).
 
-### 3. Analysis cache key drops `base_url` and ignores language
+### 3. ~~Analysis cache key drops `base_url` and ignores language~~ *(fixed in `721b880`)*
 - **Where:** `src/chessclub.cr:619`, `src/chessclub.cr:976-977`, `src/cache.cr:24-27`
 - **Problem:** `@coach_key_part` is built as `"#{coach.provider}|#{coach.base_url}|#{coach.model}"`, but `open_the_conversation` splits it as:
   ```crystal
@@ -105,3 +119,22 @@ Audit snapshot as of `fbd1e75` (`crystal spec`: 140/140 passing, `bin/test-c`: O
 - **Where:** `src/chessclub.cr` (1,811 lines)
 - **Problem:** CLI parsing, widgets (`EvalBar`, `PieceMark`, `RobotFace`, `CapturedRow`), `Layout`, `Shell`, and `Window` all live in one file.
 - **Fix:** Split widgets and screens into dedicated files before adding onboarding and trends views.
+
+---
+
+## Proxy (`src/proxy.cr`, uncommitted)
+
+### 18. Rate limiter ignores reverse-proxy client IP headers
+- **Where:** `src/proxy.cr:209-215` (`client_ip`)
+- **Problem:** `client_ip` only reads `request.remote_address`. Behind Caddy, nginx, or Cloudflare, every user shares the reverse proxy's address (e.g. `127.0.0.1`), so the per-IP `rate_per_min` limit becomes a single global cap across all users.
+- **Fix:** Add an opt-in `--trust-proxy` flag (or config option) that reads the first IP from `X-Forwarded-For` / `CF-Connecting-IP` when deployed behind a trusted reverse proxy.
+
+### 19. Clients can re-enable hidden reasoning/thinking
+- **Where:** `src/proxy.cr:94-97`
+- **Problem:** Reasoning is only disabled when `payload["thinking"]? || payload["reasoning"]?` is absent. A client can send `"thinking": {"type": "enabled"}` (or `"reasoning": {"effort": "high"}`) and burn the entire output-token cap on hidden thinking tokens.
+- **Fix:** Unconditionally force `"reasoning"` / `"thinking"` off on the public relay (unless intentionally allowed by a server flag).
+
+### 20. Long-prompt token cap can be unlocked by padding
+- **Where:** `src/proxy.cr:147-150` (`cap_for`)
+- **Problem:** `cap_for` grants `max_tokens_long` (8,000 tokens) whenever `payload["messages"].to_json.size > long_prompt_chars` (6,000 chars). A short prompt padded with chess words past 6,000 characters unlocks the full 8,000-token output cap.
+- **Fix:** Low risk for a small beta; if abused, tighten the trigger to match the actual per-move-comments shape (e.g. presence of the `COMMENTS_QUESTION` / ply-listing markers or a higher/tighter cap).

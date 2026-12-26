@@ -71,6 +71,46 @@ describe Chessclub::Proxy do
     end
   end
 
+  it "forces the reasoning off even when the client asks for it" do
+    upstream, upstream_url, asked = ProxyTestHelpers.fake_upstream
+    proxy, base = ProxyTestHelpers.start_proxy(Chessclub::Proxy::Config.new("server-key", upstream: upstream_url))
+    thinking = {"thinking" => {"type" => "enabled"}, "reasoning" => {"effort" => "high"},
+                "messages" => [{"role" => "user", "content" => "chess: 1. e4 e5 2. Nf3"}]}.to_json
+
+    begin
+      HTTP::Client.post("#{base}/v1/chat/completions", body: thinking)
+      sent = JSON.parse(asked.receive[0])
+      sent["thinking"].dig("type").as_s.should eq("disabled")
+      sent["reasoning"].dig("effort").as_s.should eq("none")
+    ensure
+      proxy.close
+      upstream.close
+    end
+  end
+
+  it "takes the client's address from the proxy headers only when told to" do
+    config = Chessclub::Proxy::Config.new("server-key", upstream: "http://127.0.0.1:1/v1", rate_per_min: 1)
+    body = {"messages" => [{"role" => "user", "content" => "chess: 1. e4 e5 2. Nf3"}]}.to_json
+    spoofed = HTTP::Headers{"Content-Type" => "application/json", "X-Forwarded-For" => "9.9.9.9"}
+
+    # Untrusted: the header is anyone's guess, so the peer is the client.
+    plain, base = ProxyTestHelpers.start_proxy(config)
+    HTTP::Client.post("#{base}/v1/chat/completions", headers: spoofed, body: body)
+    HTTP::Client.post("#{base}/v1/chat/completions", headers: spoofed, body: body).status_code.should eq(429)
+    plain.close
+
+    # Behind a reverse proxy it trusts, each named client has its own share.
+    trusted, base = ProxyTestHelpers.start_proxy(Chessclub::Proxy::Config.new("server-key",
+      upstream: "http://127.0.0.1:1/v1", rate_per_min: 1, trust_proxy: true))
+    first = HTTP::Client.post("#{base}/v1/chat/completions", headers: spoofed, body: body)
+    second = HTTP::Client.post("#{base}/v1/chat/completions",
+      headers: HTTP::Headers{"Content-Type" => "application/json", "X-Forwarded-For" => "8.8.8.8"}, body: body)
+    [first.status_code, second.status_code].should eq([502, 502])
+    third = HTTP::Client.post("#{base}/v1/chat/completions", headers: spoofed, body: body)
+    third.status_code.should eq(429)
+    trusted.close
+  end
+
   it "asks z.ai again when it says it is overloaded" do
     asks = 0
     # The real service turns this model away two times in three.
@@ -130,6 +170,7 @@ describe Chessclub::Proxy do
       sent["max_completion_tokens"]?.should be_nil
       sent["messages"].as_a.size.should eq(1)
       # Thinking is the model's own token spender: off unless asked for.
+      # Even a client that asks for it does not get hidden reasoning.
       sent["reasoning"].dig("effort").as_s.should eq("none")
       sent["thinking"].dig("type").as_s.should eq("disabled")
     ensure

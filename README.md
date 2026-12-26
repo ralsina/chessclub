@@ -77,7 +77,8 @@ CHESSCLUB_PROXY_API_KEY=… bin/proxy            # 127.0.0.1:8080
 ```
 
 The key also fits in `~/.config/chessclub/proxy-api-key` (keep it out
-of the repository). Then point the app at it with `llm-provider: proxy`;
+of the repository)). Behind a reverse proxy, run it with `--trust-proxy` so that each
+client is rate-limited on its own address. Then point the app at it with `llm-provider: proxy`;
 the address is the usual `llm-base-url`, and no model or key is needed:
 
 ```yaml

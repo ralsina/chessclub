@@ -132,6 +132,10 @@ module Chessclub
     # The rating of a position with no line of play (a checkmate), if any.
     @bare_score : Score?
     @white_to_move : Bool
+    # Read on the window's thread, written on the pump's.
+    @dead : Atomic(Bool) = Atomic(Bool).new(false)
+    @closed : Atomic(Bool) = Atomic(Bool).new(false)
+    @searching : Atomic(Bool) = Atomic(Bool).new(false)
 
     # Where the engine is: $CHESSCLUB_STOCKFISH, or `stockfish` on the path.
     def self.locate : String
@@ -147,13 +151,16 @@ module Chessclub
     # threads searches many times more nodes to get there, and takes
     # longer, not less.
     def initialize(command : String = Engine.locate, multipv : Int32 = 3, threads : Int32 = 1)
-      unless Process.find_executable(command.split(' ').first)
+      # The command may carry arguments; they go to the program itself,
+      # not through a shell that would read spaces and metacharacters.
+      program, *arguments = Process.parse_arguments(command)
+      unless Process.find_executable(program)
         raise Error.new("cannot run #{command}: it is not there")
       end
 
       @path = command
       @process = begin
-        Process.new(command, shell: true, input: :pipe, output: :pipe, error: :close)
+        Process.new(program, arguments, input: :pipe, output: :pipe, error: :close)
       rescue ex : File::NotFoundError
         raise Error.new("cannot run #{command}: #{ex.message}")
       end
@@ -161,12 +168,9 @@ module Chessclub
       @output = @process.output
       @pending = String.new
       @lock = Mutex.new
-      @dead = false
-      @closed = false
       @lines = {} of Int32 => Line
       @white_to_move = true
-      @searching = false
-      @closed = false
+      @searching.set(false)
       # The pump runs on its own execution context: a plain spawned
       # fiber would starve while the UI sits in the event loop, and a
       # synchronous call would never come back.
@@ -191,28 +195,28 @@ module Chessclub
       @white_to_move = fen.split(' ')[1]? == "w"
       send("position fen #{fen}")
       send("go depth #{depth}")
-      @searching = true
+      @searching.set(true)
     end
 
     # Waits out a running search, if there is one. The pump keeps
     # gathering while the engine obeys the stop.
     private def stop_searching : Nil
-      return unless @searching
+      return unless @searching.get
 
       send("stop")
       deadline = Time.instant + 5.seconds
-      while Time.instant < deadline && @searching
+      while Time.instant < deadline && @searching.get
         read_lines
-        sleep 5.milliseconds unless @searching
+        sleep 5.milliseconds unless @searching.get
       end
-      @searching = false
+      @searching.set(false)
     end
 
     # Takes in what the engine has printed. Returns the finished
     # evaluation (with no lines where there is no move, as in a checkmate),
     # or nil while it is still thinking.
     def poll : Evaluation?
-      raise Error.new("the engine stopped (#{@path})") if @dead
+      raise Error.new("the engine stopped (#{@path})") if @dead.get
 
       return unless read_lines
 
@@ -220,15 +224,32 @@ module Chessclub
       Evaluation.new(lines.first?.try(&.score) || @bare_score || Score.new(0), lines)
     end
 
+    # Asks the engine to quit and waits for it to go — briefly. An
+    # engine that ignores the quit is terminated, then killed, so that
+    # closing a review never hangs on it.
     def close : Nil
-      return if @closed
+      return if @closed.get
 
-      @closed = true
-      send("quit")
-      @process.wait
-    rescue IO::Error
+      @closed.set(true)
+      begin
+        send("quit")
+      rescue IO::Error
+        # Already gone: the pipe broke on the way out.
+      end
+      wait_for_exit(2.seconds)
+      return if @process.terminated?
+
       @process.terminate
+      wait_for_exit(1.second)
+      @process.terminate(graceful: false) unless @process.terminated?
       @process.wait
+    end
+
+    private def wait_for_exit(limit : Time::Span) : Nil
+      deadline = Time.instant + limit
+      until @process.terminated? || Time.instant >= deadline
+        sleep 20.milliseconds
+      end
     end
 
     private def send(command : String) : Nil
@@ -252,7 +273,7 @@ module Chessclub
     rescue
       # The pipe broke: the engine is gone.
     ensure
-      @dead = true
+      @dead.set(true)
     end
 
     # Moves whatever complete lines the pump has gathered through the
@@ -267,30 +288,11 @@ module Chessclub
       false
     end
 
-    # What the engine has printed and nothing more: nil when it is nothing
-    # yet. (IO#read waits for something to arrive, even on a pipe marked
-    # non-blocking; this does not.)
-    private def read_available : String?
-      buffer = Bytes.new(CHUNK)
-      count = LibC.read(@output.fd, buffer.to_unsafe, buffer.bytesize)
-      return if count < 0 && (Errno.value == Errno::EAGAIN || Errno.value == Errno::EWOULDBLOCK)
-      raise IO::Error.new("reading from #{@path}: #{Errno.value.message}") if count < 0
-
-      String.new(buffer[0, count])
-    end
-
-    private def make_non_blocking(output : IO::FileDescriptor) : Nil
-      # Crystal's own portable switch, not raw fcntl: it works on every
-      # platform the event loop does, Windows included. The class method
-      # rather than the deprecated instance one.
-      IO::FileDescriptor.set_blocking(output.fd, false)
-    end
-
     # Takes one line of output; true when it is the end of the evaluation.
     private def take(line : String) : Bool
       take_info(line) if line.starts_with?("info ")
       if line.starts_with?("bestmove")
-        @searching = false
+        @searching.set(false)
         return true
       end
 
@@ -476,15 +478,15 @@ module Chessclub
         move = game.move_at(ply)
         next unless before && after && move
 
-        judgements[ply] = judge(move, before, after, ply, position)
+        judgements[ply] = judge(move, before, after, ply, position, game.white_moves_first?)
         position.play(move)
       end
       judgements
     end
 
     def self.judge(move : Move, before : Verdict, after : Verdict, ply : Int32,
-                   position : Position) : Judgement
-      mover = mover_of(ply)
+                   position : Position, white_first : Bool = true) : Judgement
+      mover = mover_of(ply, white_first)
       loss = before.score.for(mover).pawns - after.score.for(mover).pawns
       was_best = before.best == move
       only_good = only_good_move?(before, mover)
@@ -569,10 +571,10 @@ module Chessclub
     PIECE_VALUES = {Kind::Pawn => 1, Kind::Knight => 3, Kind::Bishop => 3,
                     Kind::Rook => 5, Kind::Queen => 9, Kind::King => 0}
 
-    # The side that played the move number `ply`: white on odd numbers, as
-    # in a game that starts from the usual position.
-    def self.mover_of(ply : Int32) : Side
-      ply.odd? ? Side::White : Side::Black
+    # The side that played the move number `ply`: white on odd numbers,
+    # unless the game started from a position with Black to move.
+    def self.mover_of(ply : Int32, white_first : Bool = true) : Side
+      (ply.odd? == white_first) ? Side::White : Side::Black
     end
   end
 
@@ -616,7 +618,7 @@ module Chessclub
 
     # Both sides' accuracy over a game once every one of its moves is
     # judged; nil while the analysis is short.
-    def self.game(judgements : Hash(Int32, Judgement), size : Int32) : Totals?
+    def self.game(judgements : Hash(Int32, Judgement), size : Int32, white_first : Bool = true) : Totals?
       return unless judgements.size >= size && size > 0
 
       white_sum = 0.0
@@ -624,7 +626,7 @@ module Chessclub
       black_sum = 0.0
       black_moves = 0
       judgements.each_value do |judgement|
-        mover = Review.mover_of(judgement.ply)
+        mover = Review.mover_of(judgement.ply, white_first)
         value = move(judgement.before, judgement.after, mover)
         if mover.white?
           white_sum += value

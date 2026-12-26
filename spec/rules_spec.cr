@@ -246,6 +246,12 @@ module Chessclub
 
       daily = Game.load(%([TimeControl "1/259200"]\n\n1. e4 1-0))
       daily.time_control_label.should eq("daily")
+      # No increment, no clock, no idea: the first is a label, the rest
+      # are placeholders and earn no badge.
+      plain = Game.load(%([TimeControl "600"]\n\n1. e4 e5 1/2-1/2))
+      (plain.time_control_label || raise "a label").starts_with?("10+0 ").should be_true
+      Game.load(%([TimeControl "-"]\n\n1. e4 e5 *)).time_control_label.should be_nil
+      Game.load(%([TimeControl "?"]\n\n1. e4 e5 *)).time_control_label.should be_nil
     end
 
     it "loads a game and steps through it" do

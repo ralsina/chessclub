@@ -114,6 +114,18 @@ module Chessclub
     end
   end
 
+  describe "Review.mover_of" do
+    it "knows who moves first when a game starts from a position" do
+      black_first = Game.load(%([FEN "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1"]\n[SetUp "1"]\n\n1... e5 2. Nf3))
+      black_first.white_moves_first?.should be_false
+      Review.mover_of(1, black_first.white_moves_first?).should eq(Side::Black)
+      Review.mover_of(2, black_first.white_moves_first?).should eq(Side::White)
+
+      Game.load("1. e4 e5").white_moves_first?.should be_true
+      Review.mover_of(1).should eq(Side::White)
+    end
+  end
+
   describe Accuracy do
     it "reads win chances off a logistic, mates as certainties" do
       Accuracy.win_percent(Score.new(0), Side::White).should eq(50.0)
@@ -160,7 +172,7 @@ module Chessclub
     it "rates a position for the side to move, as the engine does, and keeps white's view" do
       engine = Engine.new(fake_engine, multipv: 2)
       engine.evaluate(Position::START, 12)
-      sleep 0.05
+      sleep 50.milliseconds
 
       evaluation = engine.poll.should_not be_nil
       lines = evaluation.lines
@@ -181,7 +193,7 @@ module Chessclub
       # Whatever it has had time to print, a search ends with "bestmove".
       tries = 0
       while engine.poll.nil? && tries < 50
-        sleep 0.01
+        sleep 10.milliseconds
         tries += 1
       end
       tries.should be < 50
@@ -191,7 +203,7 @@ module Chessclub
     it "gives nothing to play in a position with no move" do
       engine = Engine.new(fake_engine)
       engine.evaluate("r1bqkb1r/pppp1Qpp/2n2n2/4p3/2B1P3/8/PPPP1PPP/RNB1K1NR b kq - 0 4", 12)
-      sleep 0.05
+      sleep 50.milliseconds
 
       evaluation = engine.poll.should_not be_nil
       evaluation.lines.should be_empty
@@ -202,7 +214,7 @@ module Chessclub
     it "rates a mate in moves" do
       engine = Engine.new(fake_engine)
       engine.evaluate("7k/8/5K2/8/8/8/8/6Q1 w - - 0 1", 12)
-      sleep 0.05
+      sleep 50.milliseconds
 
       evaluation = engine.poll.should_not be_nil
       score = evaluation.score
@@ -226,7 +238,7 @@ module Chessclub
       steps = 0
       while !analyst.finished? && steps < 500
         analyst.poll
-        sleep 0.01
+        sleep 10.milliseconds
         steps += 1
       end
       steps.should be < 500

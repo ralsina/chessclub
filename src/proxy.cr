@@ -36,6 +36,7 @@ module Chessclub
       model : String = DEFAULT_MODEL, max_tokens : Int32 = DEFAULT_MAX_TOKENS,
       max_tokens_long : Int32 = DEFAULT_MAX_TOKENS_LONG,
       long_prompt_chars : Int32 = DEFAULT_LONG_PROMPT_CHARS,
+      trust_proxy : Bool = false,
       rate_per_min : Int32 = DEFAULT_RATE_PER_MIN,
       retry_for : Time::Span = RETRY_FOR,
       retry_pause : Time::Span = RETRY_PAUSE
@@ -93,11 +94,10 @@ module Chessclub
         # The model thinks before it answers, and the thinking counts
         # against the cap: left on, a short answer comes back empty. Off
         # goes the reasoning, by both of z.ai's switches — only the
-        # second one takes on this model — unless the client asks.
-        unless payload["thinking"]? || payload["reasoning"]?
-          payload["reasoning"] = JSON.parse(%({"effort": "none"}))
-          payload["thinking"] = JSON.parse(%({"type": "disabled"}))
-        end
+        # second one takes on this model. Forced: a client that asked
+        # for thinking would spend the whole cap on it.
+        payload["reasoning"] = JSON.parse(%({"effort": "none"}))
+        payload["thinking"] = JSON.parse(%({"type": "disabled"}))
 
         started = Time.instant
         response, retries = relay(payload)
@@ -214,7 +214,17 @@ module Chessclub
         end
       end
 
+      # Who is asking: the peer's address, or — only when the relay
+      # runs behind a reverse proxy it was told to trust — the client
+      # that proxy name in its headers. Never both: an untrusted peer
+      # could otherwise pick its own rate limit.
       private def client_ip(request : HTTP::Request) : String
+        if @config.trust_proxy
+          forwarded = request.headers["X-Forwarded-For"]?.try(&.split(',').first).try(&.strip)
+          return forwarded if forwarded && !forwarded.empty?
+          return request.headers["CF-Connecting-IP"] if request.headers["CF-Connecting-IP"]?
+        end
+
         case address = request.remote_address
         when Socket::IPAddress then address.address
         when Nil               then "unknown"

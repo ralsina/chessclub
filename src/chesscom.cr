@@ -26,7 +26,7 @@ module Chessclub
 
     # The addresses of every month the player has games in, oldest first.
     def self.archives(username : String) : Array(String)
-      url = "https://api.chess.com/pub/player/#{username}/games/archives"
+      url = "https://api.chess.com/pub/player/#{URI.encode_path(username.strip)}/games/archives"
       begin
         JSON.parse(fetch(url))["archives"].as_a.map(&.as_s)
       rescue ex : Error

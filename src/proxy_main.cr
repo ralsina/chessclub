@@ -8,7 +8,7 @@ module Chessclub
       chessclub-proxy: a small chat proxy for the shared chessclub coach.
 
       Usage:
-        chessclub-proxy [--listen=<addr>] [--upstream=<url>] [--api-key=<key>] [--model=<model>] [--max-tokens=<n>] [--max-tokens-long=<n>] [--long-prompt-chars=<n>] [--rate=<n>]
+        chessclub-proxy [--listen=<addr>] [--upstream=<url>] [--api-key=<key>] [--model=<model>] [--max-tokens=<n>] [--max-tokens-long=<n>] [--long-prompt-chars=<n>] [--rate=<n>] [--trust-proxy]
         chessclub-proxy -h | --help
         chessclub-proxy --version
 
@@ -26,6 +26,8 @@ module Chessclub
         --long-prompt-chars=<n>  Prompt size, in characters, from which the long cap applies
                               [default: #{DEFAULT_LONG_PROMPT_CHARS}].
         --rate=<n>            Requests per minute per IP [default: #{DEFAULT_RATE_PER_MIN}].
+        --trust-proxy         Take the client's address from X-Forwarded-For / CF-Connecting-IP,
+                              for a relay behind a reverse proxy it trusts.
       DOCOPT
 
     # Where the key lives when it is neither given nor in the
@@ -59,6 +61,7 @@ module Chessclub
         max_tokens_long: max_tokens_long,
         long_prompt_chars: long_prompt_chars,
         rate_per_min: rate,
+        trust_proxy: options.bool?("--trust-proxy") == true,
       )
       host, port = parse_listen(options.string("--listen"))
       server = self.server(config)
