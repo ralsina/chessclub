@@ -166,7 +166,8 @@ module Cui
     end
 
     # A theme token as a color (goes anywhere a cui_color goes and follows
-    # the light/dark theme and accent).
+    # the light/dark theme and accent). This is the toolkit's own token
+    # color, which the toolkit resolves when it is drawn.
     def token_color(token : LibCui::Token) : LibCui::Color
       color = LibCui::Color.new
       color.r = token.value.to_u8
@@ -174,6 +175,12 @@ module Cui
       color.b = 0x1D_u8
       color.a = 0_u8
       color
+    end
+
+    # The same token as a plain color, the one it has in the theme now:
+    # for drawing that needs a real color, with an alpha of its own.
+    def token_rgb(token : LibCui::Token) : LibCui::Color
+      LibCui.token_color(@ui, token.value)
     end
 
     # Markdown text (headings, lists, code, links…), rendered by CUI.

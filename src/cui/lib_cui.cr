@@ -674,6 +674,8 @@ lib LibCui
   fun animate_spring = cui_animate_spring(ui : Void*, id : Id, target : LibC::Float, duration : LibC::Float, bounce : LibC::Float) : LibC::Float
 
   fun draw_rect = cui_draw_rect(ui : Void*, r : Rect, radius : Corners, fill : Color)
+  fun draw_circle = cui_draw_circle(ui : Void*, c : Vec2, radius : LibC::Float, fill : Color)
+  fun token_color = cui_token_color(ui : Void*, token : LibC::Int) : Color
   fun draw_rect_border = cui_draw_rect_border(ui : Void*, r : Rect, radius : Corners, fill : Color, border : Color, border_width : LibC::Float)
   fun draw_text = cui_draw_text(ui : Void*, font : LibC::Int, size : LibC::Float, pos : Vec2, color : Color, text : LibC::Char*, len : LibC::Int)
 

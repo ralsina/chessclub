@@ -1264,12 +1264,14 @@ module Chessclub
 
       @graph.show(@verdicts, EvalGraph.turning_points(@judgements))
       @graph.current = @game.ply
-      screen.text(Lang.t("Evaluation · dots mark the turning points"),
+      screen.text(Lang.t("Evaluation"),
         size: 12, nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
       screen.card(pad: 8) do
         width = @layout.game_w - 20
-        if ply = @graph.draw(screen, width, screen.token_color(LibCui::Token::Foreground),
-             screen.token_color(LibCui::Token::Accent))
+        # The bars are the theme's own foreground colour: a token
+        # color's bytes are a marker, not a color to copy.
+        if ply = @graph.draw(screen, width, screen.token_rgb(LibCui::Token::Foreground),
+             screen.token_rgb(LibCui::Token::Border), screen.token_rgb(LibCui::Token::Accent))
           # Off any what-if line: the picture is the game's own.
           end_what_if
           @game.goto(ply)
