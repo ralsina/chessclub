@@ -27,11 +27,11 @@ module Chessclub
     end
 
     it "places a score on the picture and reads a click back" do
-      # Level is the middle; the cap fills the picture; past the cap clips.
-      EvalGraph.height_for(0.0, 96).should eq(0.0)
-      EvalGraph.height_for(EvalGraph::CAP, 96).should be > 40
-      EvalGraph.height_for(50.0, 96).should eq(EvalGraph.height_for(EvalGraph::CAP, 96))
-      EvalGraph.height_for(-50.0, 96).should eq(-EvalGraph.height_for(50.0, 96))
+      # Level is the middle; the scale fills the picture; past it clips.
+      EvalGraph.height_for(0.0, 96, 2.0).should eq(0.0)
+      EvalGraph.height_for(2.0, 96, 2.0).should be > 40
+      EvalGraph.height_for(50.0, 96, 2.0).should eq(EvalGraph.height_for(2.0, 96, 2.0))
+      EvalGraph.height_for(-50.0, 96, 2.0).should eq(-EvalGraph.height_for(50.0, 96, 2.0))
 
       # Six moves across 304 points: the click under a bar names its ply.
       1.upto(6) do |ply|
@@ -51,6 +51,8 @@ module Chessclub
       graph.count.should eq(2)
       graph.scores[1].should eq(0.5)
       graph.scores[2].should eq(-3.0)
+      # The scale is the game's own range: this one swings three pawns.
+      graph.scale.should eq(3.0)
     end
   end
 end

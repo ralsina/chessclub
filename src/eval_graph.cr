@@ -11,9 +11,12 @@ module Chessclub
     # and the gaps around them.
     ROOM = 96 + 52
 
-    # How many pawns either way fill the picture; mates count as more
-    # than this and are clipped to the edge.
-    CAP = 6.0
+    # The picture scales itself to the game it shows: a game that stays
+    # within a pawn is drawn against a pawn, not against the six a
+    # runaway game needs — otherwise every quiet game is a flat line
+    # with the dots floating around it. These bound the scale.
+    MIN_SCALE = 0.75
+    MAX_SCALE =  6.0
 
     # The moves that turned the game: the worst this many of the
     # player's own losses, none under this size.
@@ -46,6 +49,8 @@ module Chessclub
     @turned : Slice(UInt8) = Slice.new(CAPACITY, 0_u8)
     # How many plies the picture holds, and which is on the board.
     property count : Int32 = 0
+    # How many pawns either way fill the picture, as this game needs.
+    property scale : Float64 = MIN_SCALE
     property current : Int32 = 0
 
     # The colours of the last frame, for the paint callback, and where
@@ -65,6 +70,10 @@ module Chessclub
       verdicts.each do |ply, verdict|
         @scores[ply] = verdict.score.pawns if ply >= 1 && ply <= @count
       end
+      # The scale: the game's own range, so its swings fill the picture.
+      peak = 0.0
+      (1..@count).each { |ply| peak = Math.max(peak, @scores[ply].abs) }
+      @scale = peak.clamp(MIN_SCALE, MAX_SCALE)
       @turned.fill(0_u8)
       turns.each do |ply|
         @turned[ply] = 1_u8 if ply >= 1 && ply <= @count
@@ -83,9 +92,11 @@ module Chessclub
         .sort!
     end
 
-    # Where a score sits: 0 at the middle, the cap at the edges.
-    def self.height_for(pawns : Float64, height : Number) : Float64
-      pawns.clamp(-CAP, CAP) / CAP * (height.to_f64 / 2 - INSET)
+    # Where a score sits: 0 at the middle, the scale at the edges.
+    def self.height_for(pawns : Float64, height : Number, scale : Float64) : Float64
+      return 0.0 if scale <= 0.0
+
+      pawns.clamp(-scale, scale) / scale * (height.to_f64 / 2 - INSET)
     end
 
     # The middle of the bar for `ply` across `width`, `count` plies in all.
@@ -132,7 +143,7 @@ module Chessclub
         next unless ply < @scores.size
 
         pawns = @scores[ply]
-        height = EvalGraph.height_for(pawns, rect.h)
+        height = EvalGraph.height_for(pawns, rect.h, @scale)
         # A level position still shows its tick on the line.
         drawn = height.abs < 2 ? 2 : height.abs
         top = height >= 0 ? middle - drawn : middle + drawn - 2
@@ -154,7 +165,7 @@ module Chessclub
     private def dot(ui : Pointer(Void), rect : LibCui::Rect, ply : Int32, pawns : Float64,
                     radius : Float64) : Nil
       middle = rect.h / 2
-      y = middle - EvalGraph.height_for(pawns, rect.h)
+      y = middle - EvalGraph.height_for(pawns, rect.h, @scale)
       LibCui.draw_rect(ui, LibCui::Rect.new(
         x: rect.x + EvalGraph.x_for(ply, @count, rect.w) - radius,
         y: rect.y + y - radius, w: radius * 2, h: radius * 2),
