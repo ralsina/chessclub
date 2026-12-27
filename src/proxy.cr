@@ -16,7 +16,18 @@ module Chessclub
     DEFAULT_MAX_TOKENS_LONG   = 8000
     DEFAULT_LONG_PROMPT_CHARS = 6000
     DEFAULT_RATE_PER_MIN      =   30
-    WINDOW                    = 60.seconds
+    # The model's temperature, forced: this model is prone to rambling
+    # and to excitement, and neither helps a coach that has facts to
+    # repeat.
+    DEFAULT_TEMPERATURE = 0.2
+    # The rules the coach answers under, whatever the client asked for.
+    # A small model loses its way in a long answer and starts inventing:
+    # two sentences, about the move that was played, from the facts the
+    # engine gave.
+    HOUSE_RULES = <<-RULES
+      Answer in at most one or two short sentences. No greetings, no enthusiasm, no exclamation marks. Only refer to the move just played and the engine's exact facts: the evaluation, the grade, the pieces and the lines the engine gave.
+      RULES
+    WINDOW = 60.seconds
     # How long the relay keeps asking z.ai again after an "overloaded"
     # answer, and where its backoff starts and stops: seven quick tries
     # in half a minute was not nearly enough.
@@ -38,6 +49,7 @@ module Chessclub
       long_prompt_chars : Int32 = DEFAULT_LONG_PROMPT_CHARS,
       trust_proxy : Bool = false,
       rate_per_min : Int32 = DEFAULT_RATE_PER_MIN,
+      temperature : Float64 = DEFAULT_TEMPERATURE,
       retry_for : Time::Span = RETRY_FOR,
       retry_pause : Time::Span = RETRY_PAUSE
 
@@ -98,6 +110,10 @@ module Chessclub
         # for thinking would spend the whole cap on it.
         payload["reasoning"] = JSON.parse(%({"effort": "none"}))
         payload["thinking"] = JSON.parse(%({"type": "disabled"}))
+        # And the model is kept cool and told to keep short: forced, so
+        # a client cannot ask for a chatty coach.
+        payload["temperature"] = JSON::Any.new(@config.temperature)
+        apply_house_rules(payload)
 
         started = Time.instant
         response, retries = relay(payload)
@@ -107,6 +123,31 @@ module Chessclub
         context.response.print(response.body)
       rescue ex : Exception
         send_json(context, 502, {"error" => {"message" => "upstream request failed: #{ex.message}"}})
+      end
+
+      # The house rules, in the system prompt: appended to the one the
+      # client sent, or put there when it sent none.
+      private def apply_house_rules(payload : Hash(String, JSON::Any)) : Nil
+        messages = payload["messages"]?
+        return unless messages
+
+        list = messages.as_a
+        shaped = [] of JSON::Any
+        added = false
+        list.each do |message|
+          if !added && message["role"]?.try(&.as_s) == "system"
+            content = message["content"]?.try(&.as_s) || ""
+            content = "#{content}\n\n#{HOUSE_RULES}" unless content.includes?(HOUSE_RULES)
+            shaped << JSON.parse(%({"role": "system", "content": #{content.to_json}}))
+            added = true
+          else
+            shaped << message
+          end
+        end
+        unless added
+          shaped.unshift(JSON.parse(%({"role": "system", "content": #{HOUSE_RULES.to_json}})))
+        end
+        payload["messages"] = JSON::Any.new(shaped)
       end
 
       # The request's JSON object; nil once its complaint is answered.

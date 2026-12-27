@@ -88,6 +88,41 @@ describe Chessclub::Proxy do
     end
   end
 
+  it "keeps the model cool and tells it to keep short" do
+    upstream, upstream_url, asked = ProxyTestHelpers.fake_upstream
+    proxy, base = ProxyTestHelpers.start_proxy(Chessclub::Proxy::Config.new("server-key", upstream: upstream_url))
+
+    begin
+      # A client that asks for a chatty, hot answer.
+      chatty = {"temperature" => 1.0,
+                "messages"    => [{"role" => "system", "content" => "You are a chess coach."},
+                               {"role" => "user", "content" => "chess: 1. e4 e5 2. Nf3"}]}.to_json
+      HTTP::Client.post("#{base}/v1/chat/completions", body: chatty)
+      sent = JSON.parse(asked.receive[0])
+
+      # The temperature is the relay's, whatever the client asked for.
+      sent["temperature"].as_f.should eq(0.2)
+      # And the rules are in the system prompt, under the client's own.
+      system = sent["messages"].as_a.find { |message| message["role"].as_s == "system" } || raise "no system prompt"
+      content = system["content"].as_s
+      content.should contain("at most one or two short sentences")
+      content.should contain("No greetings, no enthusiasm, no exclamation marks")
+      content.should contain("the engine's exact facts")
+      content.should start_with("You are a chess coach.")
+
+      # With no system prompt of its own, the relay supplies one.
+      HTTP::Client.post("#{base}/v1/chat/completions",
+        body: {"messages" => [{"role" => "user", "content" => "chess: 1. e4 e5"}]}.to_json)
+      second = JSON.parse(asked.receive[0])
+      first = second["messages"].as_a[0]
+      first["role"].as_s.should eq("system")
+      first["content"].as_s.should contain("at most one or two short sentences")
+    ensure
+      proxy.close
+      upstream.close
+    end
+  end
+
   it "takes the client's address from the proxy headers only when told to" do
     config = Chessclub::Proxy::Config.new("server-key", upstream: "http://127.0.0.1:1/v1", rate_per_min: 1)
     body = {"messages" => [{"role" => "user", "content" => "chess: 1. e4 e5 2. Nf3"}]}.to_json
@@ -168,7 +203,9 @@ describe Chessclub::Proxy do
       sent["model"].as_s.should eq("glm-4.7-flash")
       sent["max_tokens"].as_i.should eq(Chessclub::Proxy::DEFAULT_MAX_TOKENS)
       sent["max_completion_tokens"]?.should be_nil
-      sent["messages"].as_a.size.should eq(1)
+      # The client's message, and the system prompt the relay added.
+      sent["messages"].as_a.size.should eq(2)
+      sent["messages"].as_a[0]["role"].as_s.should eq("system")
       # Thinking is the model's own token spender: off unless asked for.
       # Even a client that asks for it does not get hidden reasoning.
       sent["reasoning"].dig("effort").as_s.should eq("none")
