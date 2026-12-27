@@ -1926,9 +1926,14 @@ module Chessclub
         elsif screen.icon_button(Cui::CUI_ICON_SKIP_FORWARD, "To the end")
           to_the_game(:end)
         end
+        # The key moments, the same way the keys do it.
+        if screen.button("P", disabled: @moments.empty?)
+          jump_moment(-1)
+        end
+        if screen.button("N", disabled: @moments.empty?)
+          jump_moment(1)
+        end
         screen.spacer
-        screen.text(Lang.t("step with"), nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
-        screen.kbd("← →")
       end
     end
 
