@@ -558,8 +558,10 @@ module Chessclub
         practice.close
         @practice = nil
       elsif pgn = practice.take_review_pgn
-        @review = Window.new(Game.load(pgn), @pieces, @depth, @coach, backable: true, user: @user,
-          engine: @engine_preference)
+        # The practice headers name the player; the review is told the
+        # same name, or with an empty one it loses the label.
+        @review = Window.new(Game.load(pgn), @pieces, @depth, @coach, backable: true,
+          user: @user.presence || "you", engine: @engine_preference)
       end
     end
 

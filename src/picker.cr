@@ -83,6 +83,10 @@ module Chessclub
     # The list's first frame guesses where it starts, before the row
     # above it has been laid out at all.
     FIRST_TOP = 210
+    # Below this width, in the window's own points, the title and the
+    # buttons cannot share a row: the title breaks into two lines and
+    # the buttons crowd it.
+    NARROW_ACTIONS = 640
     # The settings gear in the header was clicked this frame.
     @settings_requested : Bool = false
     # The Trends button was clicked this frame.
@@ -219,7 +223,7 @@ module Chessclub
     private def draw_actions(screen : Cui::Frame) : Nil
       # On a narrow window the title takes a line of its own: beside it
       # the buttons clip to "Tre…" and "Impo…".
-      if screen.viewport_size.x < 640
+      if screen.viewport_size.x < NARROW_ACTIONS
         screen.heading(Lang.t("Latest games"), 3)
         screen.row(gap: 8) do
           draw_buttons(screen)

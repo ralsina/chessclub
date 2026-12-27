@@ -61,6 +61,10 @@ module Chessclub
 
     MOVES_WIDTH  = 320
     MOVES_HEIGHT = 380
+    # Every row of the scoresheet is this tall, so the follow places a
+    # move by arithmetic instead of by measuring a frame behind.
+    ROW_HEIGHT   = 34.0
+    ROWS_IN_VIEW =    3
     # Every second row of the scoresheet, barely tinted.
     ROW_TINT = LibCui::Color.new(r: 255_u8, g: 255_u8, b: 255_u8, a: 12_u8)
     CLEAR    = LibCui::Color.new(r: 0_u8, g: 0_u8, b: 0_u8, a: 0_u8)
@@ -92,6 +96,10 @@ module Chessclub
     @bar_scores : Hash(Int32, Score) = {} of Int32 => Score
     @bar_pending : Bool = false
     @bar_ply : Int32 = 0
+    # The move the scoresheet was last scrolled to, and the height the
+    # scroll was drawn at.
+    @followed_ply : Int32 = -1
+    @moves_height : Int32 = MOVES_HEIGHT
     # The opening's name, asked of the explorer once the game has
     # enough of a shape to have one.
     @openings : Openings::Lookup? = nil
@@ -159,6 +167,7 @@ module Chessclub
       back = draw_header(screen)
       viewport = screen.viewport_size
       draw_layout(screen, viewport)
+      follow_movesheet(screen, @moves_height)
 
       browse_keys(screen)
 
@@ -195,6 +204,21 @@ module Chessclub
 
     def thinking? : Bool
       @thinking
+    end
+
+    # Whether the engine's answer is being held for the delay.
+    def holding? : Bool
+      !@held.nil?
+    end
+
+    # Whether a piece is still gliding onto its square.
+    def flying? : Bool
+      !@flight.nil?
+    end
+
+    # Why the game ended, when it has.
+    def over_message : String?
+      @over
     end
 
     # The engine owes a move: thinking, or holding one for the delay.
@@ -273,17 +297,26 @@ module Chessclub
     def undo : Nil
       return if @thinking || @held || @over || @game.size < 2
 
-      # The moves come off for real, from the live end.
+      # The moves come off for real, from the live end. The undone pair
+      # flies back before the game forgets it: afterwards there is no
+      # move left to fly.
       @game.goto(@game.size)
       2.times { @game.back }
-      @game.truncate(@game.ply)
       glide_back
+      @game.truncate(@game.ply)
       @selected = nil
     end
 
     def resign : Nil
       return if @over || (@game.ply.zero? && @my_side.white?)
 
+      # The game is over now: an answer the engine is still thinking
+      # about, or holding for its delay, is dropped rather than played
+      # onto a finished board.
+      @thinking = false
+      @held = nil
+      @held_at = nil
+      @bar_pending = false
       @over = Lang.t("You resigned")
       @remark_due = true
       @game.headers["Result"] = @my_side.white? ? "0-1" : "1-0"
@@ -374,10 +407,21 @@ module Chessclub
         @held = evaluation
         @held_at = Time.instant
       end
+      # An engine that died mid-search is the end of the game, not of
+      # the app: its error goes where a resignation would.
+
+
+    rescue ex : Engine::Error
+      @thinking = false
+      @held = nil
+      @held_at = nil
+      @over = ex.message
     end
 
     # Plays a held answer, once the delay has let it read as a move.
     private def apply_held_answer : Nil
+      return if @over
+
       evaluation = @held || return
       held_at = @held_at || return
       return if (Time.instant - held_at) < MOVE_DELAY
@@ -561,6 +605,18 @@ module Chessclub
       @panel.draw_copy_dialog(screen)
     end
 
+    # The scoresheet keeps the move on the board in view: played moves
+    # walk it along, and a jump — a clicked row or the arrow keys —
+    # brings it back from wherever it was.
+    private def follow_movesheet(screen : Cui::Frame, height : Int32) : Nil
+      return if @followed_ply == @game.ply
+
+      @followed_ply = @game.ply
+      top = (@game.ply // 2) * ROW_HEIGHT
+      bottom = top + ROW_HEIGHT * ROWS_IN_VIEW - height
+      screen.scroll_to("practice-moves", {top, bottom, 0.0}.max)
+    end
+
     private def draw_board_card(screen : Cui::Frame, board_size : Int32) : Nil
       update_captured
       screen.card(pad: 12) do
@@ -614,21 +670,22 @@ module Chessclub
                        by_black.sum { |kind| Review::PIECE_VALUES[kind] }
     end
 
-    # The played move glides onto its square; backwards for an undo.
-    private def glide_last(backwards : Bool = false) : Nil
+    # The played move glides onto its square.
+    private def glide_last : Nil
       @flight = nil
       ply = @game.ply
       return unless ply > 0
 
-      move = @game.move_at(backwards ? ply + 1 : ply) || return
+      move = @game.move_at(ply) || return
       piece = @game.position.piece_on(move.to) || return
       captured = move.captured.try { |kind| Piece.new(piece.side.opposite, kind) }
-      @flight = Flight.new(move, piece, backwards ? nil : captured, backwards, Time.instant)
+      @flight = Flight.new(move, piece, captured, false, Time.instant)
     end
 
+    # The undone move glides back to the square it came from. Undoing
+    # the first pair lands on ply 0, where the move to fly is still the
+    # game's first, so there is no early return for it.
     private def glide_back : Nil
-      return if @game.ply.zero?
-
       @flight = nil
       move = @game.move_at(@game.ply + 1) || return
       piece = Piece.new(@game.position.piece_on(move.from).try(&.side) || @my_side, move.piece)
@@ -653,7 +710,7 @@ module Chessclub
       if over = @over
         screen.text(Lang.outcome(over), font: LibCui::Font::Mono)
         @review_pgn = to_pgn if screen.button(Lang.t("Review this game"), variant: LibCui::ButtonVariant::Primary)
-      elsif @thinking
+      elsif waiting?
         screen.row(gap: 8) do
           screen.spinner(12)
           screen.text(Lang.t("The engine is thinking…"), nowrap: true,
@@ -684,12 +741,14 @@ module Chessclub
 
     private def draw_moves(screen : Cui::Frame, height : Int32 = MOVES_HEIGHT) : Nil
       screen.card(pad: 12) do
+        @moves_height = height
         screen.scroll(id: "practice-moves", height: height) do
           screen.column(gap: 0) do
             # The whole played game, with the cursor on it: a clicked
             # move goes there — past moves are browsed, not undone.
             @game.moves.each_slice(2).with_index(1) do |pair, number|
-              screen.row(gap: 8, background_color: number.odd? ? CLEAR : ROW_TINT) do
+              screen.row(gap: 8, height: ROW_HEIGHT,
+                background_color: number.odd? ? CLEAR : ROW_TINT) do
                 screen.text("#{number}.", font: LibCui::Font::Mono, nowrap: true,
                   color: screen.token_color(LibCui::Token::TextMuted))
                 {% for offset in [0, 1] %}
@@ -724,8 +783,8 @@ module Chessclub
           @game.forward
           glide_last
         end
-        undo if screen.button(Lang.t("Undo"), disabled: @thinking || !@held.nil? || !@over.nil? || @game.size < 2)
-        resign if screen.button(Lang.t("Resign"), disabled: !@over.nil?)
+        undo if screen.button(Lang.t("Undo"), disabled: !undo_allowed?)
+        resign if screen.button(Lang.t("Resign"), disabled: !resign_allowed?)
       end
       screen.row(gap: 8) do
         new_game if screen.button(Lang.t("New game"))
@@ -736,6 +795,18 @@ module Chessclub
       # button says the same thing and never does.
       @eval_visible = !@eval_visible if screen.button(@eval_label,
                                           variant: @eval_visible ? LibCui::ButtonVariant::Primary : LibCui::ButtonVariant::Ghost)
+    end
+
+    # Undo is offered when the game is under way and the engine is not
+    # holding a move that would land on the board after it.
+    private def undo_allowed? : Bool
+      !@thinking && @held.nil? && @over.nil? && @game.size >= 2
+    end
+
+    # Resigning is offered once the game has begun: with White there is
+    # nothing to resign to before the first move.
+    private def resign_allowed? : Bool
+      @over.nil? && !(@game.ply.zero? && @my_side.white?)
     end
 
     private def pick_difficulty(screen : Cui::Frame) : Nil

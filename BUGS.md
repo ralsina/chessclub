@@ -4,6 +4,8 @@ Audit snapshot as of `fbd1e75` (`crystal spec`: 140/140 passing, `bin/test-c`: O
 
 ## Status
 
+Third pass, 2026-12-27. Also fixed: the games list is a grid of cards, the accuracy curve is refitted against chess.com's own figures, the coach's move list says who played each move, and the practice game's bugs (#21–#30, except the worker's shared pool).
+
 Second pass, 2026-12-26. Fixed: **1, 2, 4, 5, 6, 7, 8, 11, 12, 14, 15, 16, 18, 19**, and the wasted half of **9** (the games list is only fetched again when the user or the site changed). **10** is fixed too: the mover now comes from the game's starting position, not from ply parity. **5** landed after all: a bare launch opens a welcome settings screen, and saving a name leads to the games list.
 
 Not done, on purpose:
@@ -49,7 +51,7 @@ Left as found: chess.com calls a 600-second control rapid where `TimeClass.of` c
 - **Problem:** Launching the binary without `<pgn>`, `--demo`, or a configured `user` exits immediately with a CLI error instead of opening a UI.
 - **Fix:** Launch an onboarding/settings screen (planned).
 
-### 21. Resigning during the engine's turn lets the engine play and overwrite `@over`
+### 21. Resigning during the engine's turn lets the engine play and overwrite `@over` *(fixed 2026-12-27: resigning drops the engine's answer; the turn refuses to land once the game is over)*
 - **Where:** `src/practice.cr:179-186`, `src/practice.cr:230-265`
 - **Problem:** `resign` does not clear `@thinking`, `@held`, or `@held_at`, and `take_engine_turn` / `apply_held_answer` do not check `@over`. If the player resigns while the engine is thinking or holding a move for `MOVE_DELAY`, the engine still plays its move onto the board, updates `@eval_bar`, triggers a glide animation, and calls `check_over` — which can overwrite `@over = "You resigned"` if that move ends the game.
 - **Fix:** Clear `@thinking`, `@held`, and `@held_at` in `resign`, and return early from `take_engine_turn` and `apply_held_answer` when `@over` is set.
@@ -95,22 +97,22 @@ Left as found: chess.com calls a 600-second control rapid where `TimeClass.of` c
 - **Problem:** `username` is interpolated directly into the request URL, unlike `src/lichess.cr:18` which calls `URI.encode_path(username)`.
 - **Fix:** Use `URI.encode_path(username)` (and strip whitespace if coming from user input).
 
-### 22. `engine.poll` errors in practice games are not rescued
+### 22. `engine.poll` errors in practice games are not rescued *(fixed 2026-12-27: an engine that dies ends the game instead of the app)*
 - **Where:** `src/practice.cr:235`
 - **Problem:** Both `Engine#poll` and `FaileEngine#poll` raise `Engine::Error` if the engine dies or fails mid-search. Unlike `start_engine_turn` (which rescues `Engine::Error` into `@over`), `take_engine_turn` lets the exception propagate out of `frame` and crash the app.
 - **Fix:** Rescue `Engine::Error` in `take_engine_turn`, clear `@thinking` / `@held`, and record the message in `@over`.
 
-### 23. Practice UI checks `@thinking` instead of `waiting?` during `MOVE_DELAY`
+### 23. Practice UI checks `@thinking` instead of `waiting?` during `MOVE_DELAY` *(fixed 2026-12-27: the status line and the buttons follow whether the engine still owes a move)*
 - **Where:** `src/practice.cr:319-327`, `src/practice.cr:353`
 - **Problem:** During the 0.5-second `MOVE_DELAY` while `@held` is non-nil (`@thinking == false`, `waiting? == true`), `draw_status` flips to **"Your move"** and hides the spinner even though the engine still owes a move. `draw_controls` also keeps the **Undo** button enabled during the delay even though `undo` rejects `@held`.
 - **Fix:** Check `waiting?` instead of `@thinking` in both `draw_status` and `draw_controls`.
 
-### 24. Redundant `glide_last` calls and broken unused `backwards` branch
+### 24. Redundant `glide_last` calls and broken unused `backwards` branch *(fixed 2026-12-27: the unused backwards branch of the glide is gone)*
 - **Where:** `src/practice.cr:157-160`, `src/practice.cr:256-259`, `src/practice.cr:280-290`
 - **Problem:** `glide_last` is called both *before* and *after* `@game.play(move)` in `click` and `apply_held_answer`; the first call creates a `Flight` for the previous move that is immediately overwritten by the second call. Separately, the `backwards : Bool = false` parameter is never passed `true`, and if it were it would look up `piece_on(move.to)` instead of `piece_on(move.from)` after an undo.
 - **Fix:** Remove the `glide_last` calls before `@game.play(move)` and drop the unused `backwards` parameter from `glide_last`.
 
-### 25. `glide_back` skips move 1 undo (ply 2 → 0)
+### 25. `glide_back` skips move 1 undo (ply 2 → 0) *(fixed 2026-12-27: the undone pair flies back before the game forgets it)*
 - **Where:** `src/practice.cr:292-299`
 - **Problem:** `return if @game.ply.zero?` aborts the backwards animation when undoing from ply 2 back to the starting position, even though `@game.move_at(1)` exists. Undoing a pair also only glides the player's undone move back; the engine's undone piece snaps away immediately.
 - **Fix:** Remove the `@game.ply.zero?` early return (relying on `@game.move_at(@game.ply + 1) || return`).
@@ -144,27 +146,27 @@ Left as found: chess.com calls a 600-second control rapid where `TimeClass.of` c
 - **Problem:** CLI parsing, widgets (`EvalBar`, `PieceMark`, `RobotFace`, `CapturedRow`), `Layout`, `Shell`, and `Window` all live in one file.
 - **Fix:** Split widgets and screens into dedicated files before adding onboarding and trends views.
 
-### 26. Practice **Resign** button is enabled on White's first move
+### 26. Practice **Resign** button is enabled on White's first move *(fixed 2026-12-27: resigning is not offered before White's first move)*
 - **Where:** `src/practice.cr:180`, `src/practice.cr:354`
 - **Problem:** `draw_controls` only disables **Resign** when `!@over.nil?`, so it looks clickable at ply 0 as White even though `resign` silently returns early when `@game.ply.zero? && @my_side.white?`.
 - **Fix:** Pass `disabled: !@over.nil? || (@game.ply.zero? && @my_side.white?)` to the button.
 
-### 27. Practice screen has no visible Back button or scoresheet auto-scroll
+### 27. Practice screen has no visible Back button or scoresheet auto-scroll *(partly fixed 2026-12-27: the header's back chevron, and the scoresheet now follows the move on the board)*
 - **Where:** `src/practice.cr:66-85`, `src/practice.cr:330-347`
 - **Problem:** Unlike `TrendsScreen`, `SettingsScreen`, and `Window`, `PracticeScreen` only leaves on `Escape` and offers no visible Back button. Its scoresheet (`practice-moves`) also does not auto-scroll as moves grow past `MOVES_HEIGHT` (`380`).
 - **Fix:** Add a back button to leave the practice view and scroll `practice-moves` to follow the latest ply.
 
-### 28. Empty `@user` mismatch when reviewing a practice game
+### 28. Empty `@user` mismatch when reviewing a practice game *(fixed 2026-12-27: the review of a practice game is told the player's name)*
 - **Where:** `src/chessclub.cr:524`, `src/chessclub.cr:538`
 - **Problem:** `Shell#drive_picker` passes `@user.presence || "you"` to `PracticeScreen`, while `Shell#drive_practice` passes raw `@user` (`""`) to `Window.new`, so the review screen loses the player label used in the practice PGN headers when no username is configured.
 - **Fix:** Pass `@user.presence || "you"` to `Window.new` in `drive_practice` as well (or share a helper).
 
-### 29. Unused `"Show strength bar"` translation key
+### 29. Unused `"Show strength bar"` translation key *(fixed 2026-12-27: the stale key is out of the four dictionaries)*
 - **Where:** `src/lang.cr:86`, `src/lang.cr:235`, `src/lang.cr:384`, `src/lang.cr:533`
 - **Problem:** Commit `43010c8` replaced the toggle button with a `"Strength bar"` checkbox, leaving `"Show strength bar"` unused in all four translation dictionaries.
 - **Fix:** Remove the stale entries from `src/lang.cr`.
 
-### 30. Practice specs do not cover delay, mid-turn resignation, or glide state
+### 30. Practice specs do not cover delay, mid-turn resignation, or glide state *(fixed 2026-12-27: specs for the delay, the resignation and the glide)*
 - **Where:** `spec/practice_spec.cr`
 - **Problem:** Updating `PracticeFixtures.drive` to wait on `waiting?` adds ~0.5s per call, but there are no specs yet verifying that `waiting?` stays true during `MOVE_DELAY`, that resigning during the engine's turn prevents another move, or that `flight` is set properly on play and undo (including ply 2 → 0).
 - **Fix:** Add targeted specs for those cases in `spec/practice_spec.cr`.

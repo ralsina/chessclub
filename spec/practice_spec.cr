@@ -136,6 +136,93 @@ module Chessclub
       end
     end
 
+    it "does not let the engine answer a resignation" do
+      ENV["CHESSCLUB_STOCKFISH"] = PracticeFixtures.engine_stub
+
+      begin
+        sut = PracticeFixtures.screen
+        PracticeFixtures.click(sut, "e2", "e4")
+        # The engine is thinking its answer when the player resigns.
+        sut.resign
+        sut.take_engine_turn
+        # The answer never lands: the game is over, and it is still the
+        # resignation that ended it.
+        sut.game.moves.size.should eq(1)
+        sut.over_message.should eq(Lang.t("You resigned"))
+        sut.waiting?.should be_false
+      ensure
+        ENV["CHESSCLUB_STOCKFISH"] = nil
+      end
+    end
+
+    it "ends the game when the engine dies, instead of the app" do
+      # A command that exists and exits at once: the engine is dead the
+      # moment it is asked.
+      ENV["CHESSCLUB_STOCKFISH"] = "false"
+
+      begin
+        sut = PracticeFixtures.screen
+        PracticeFixtures.click(sut, "e2", "e4")
+        # The engine is asked, dies, and the app is told: the failure is
+        # noticed as the frames keep coming.
+        200.times do
+          sut.take_engine_turn
+          break if sut.over_message
+          sleep 10.milliseconds
+        end
+        sut.over_message.should_not be_nil
+        sut.waiting?.should be_false
+      ensure
+        ENV["CHESSCLUB_STOCKFISH"] = nil
+      end
+    end
+
+    it "keeps the delay before the engine's move, and plays it after" do
+      ENV["CHESSCLUB_STOCKFISH"] = PracticeFixtures.engine_stub
+
+      begin
+        sut = PracticeFixtures.screen
+        PracticeFixtures.click(sut, "e2", "e4")
+        # The answer is found but held for the delay: the engine still
+        # owes its move.
+        200.times do
+          sut.take_engine_turn
+          break if sut.holding?
+          sleep 10.milliseconds
+        end
+        sut.holding?.should be_true
+        sut.waiting?.should be_true
+        sut.game.moves.size.should eq(1)
+
+        # After the delay it lands.
+        sleep 600.milliseconds
+        sut.take_engine_turn
+        sut.waiting?.should be_false
+        sut.game.moves.size.should eq(2)
+      ensure
+        ENV["CHESSCLUB_STOCKFISH"] = nil
+      end
+    end
+
+    it "animates the undo of the opening pair" do
+      ENV["CHESSCLUB_STOCKFISH"] = PracticeFixtures.engine_stub
+
+      begin
+        sut = PracticeFixtures.screen
+        PracticeFixtures.click(sut, "e2", "e4")
+        PracticeFixtures.drive(sut)
+        sut.game.ply.should eq(2)
+
+        sut.undo
+        sut.game.ply.should eq(0)
+        # The first pair is undone with the move flying back, not
+        # snapping away.
+        sut.flying?.should be_true
+      ensure
+        ENV["CHESSCLUB_STOCKFISH"] = nil
+      end
+    end
+
     it "opens for Black with the engine to move" do
       ENV["CHESSCLUB_STOCKFISH"] = PracticeFixtures.engine_stub
 
