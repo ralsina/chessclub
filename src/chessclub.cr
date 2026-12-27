@@ -21,6 +21,7 @@ require "./practice"
 require "./puzzles"
 require "./picker"
 require "./eval_graph"
+require "./key_moments"
 
 # Chessclub: a chess board with your games on it, to step through them.
 module Chessclub
@@ -820,6 +821,8 @@ module Chessclub
     @opening_label : String? = nil
     # The analysis cache: the key this review's answers go under, and
     # the summary text once the coach's first reply has landed.
+    # The moves that decided the game, as chips.
+    @moments : Array(KeyMoments::Moment) = [] of KeyMoments::Moment
     @cache_key : String? = nil
     @summary_text : String? = nil
     # The what-if line: a game cloned at the ply where the player went
@@ -934,6 +937,12 @@ module Chessclub
       @verdicts = verdicts
       @judged = verdicts.size
       @judgements = Review.of(@game, verdicts)
+      @moments = compute_moments
+    end
+
+    # The moments of this game, from the engine's grades.
+    private def compute_moments : Array(KeyMoments::Moment)
+      KeyMoments.of(@judgements, @game.moves)
     end
 
     # The depth the engine will actually search: a deeper setting than
@@ -1052,6 +1061,10 @@ module Chessclub
         step_back
       elsif screen.key_pressed?(LibCui::Key::Right)
         step_forward
+      elsif screen.key_pressed?(LibCui::Key::N)
+        jump_moment(1)
+      elsif screen.key_pressed?(LibCui::Key::P)
+        jump_moment(-1)
       elsif screen.key_pressed?(LibCui::Key::Home)
         to_the_game(:start)
       elsif screen.key_pressed?(LibCui::Key::KeyEnd)
@@ -1189,11 +1202,44 @@ module Chessclub
           draw_moves(screen)
         end
         draw_graph(screen) unless @layout.narrow
+        draw_moments(screen)
         draw_navigation(screen)
         if text = @game.outcome
           screen.text(Lang.outcome(text), color: screen.token_color(LibCui::Token::TextSecondary)) unless @layout.narrow
         end
       end
+    end
+
+    # The moves that decided the game, as chips: a click jumps to the
+    # move, and the list follows it there.
+    private def draw_moments(screen : Cui::Frame) : Nil
+      return if @moments.empty? || @layout.narrow
+
+      screen.text(Lang.t("Key moments"), size: 12, nowrap: true,
+        color: screen.token_color(LibCui::Token::TextMuted))
+      # Only as many chips as the column has room for.
+      room = (@layout.game_w - 24) // 64
+      moments = @moments.first({room, 1}.max)
+      screen.row(gap: 6) do
+        moments.each do |moment|
+          if screen.button("#{moment.mark} #{moment.san}")
+            @game.goto(moment.ply)
+          end
+        end
+      end
+    end
+
+    # The next or previous moment in the game, for the N and P keys.
+    private def jump_moment(steps : Int32) : Nil
+      return if @moments.empty?
+
+      plies = @moments.map(&.ply)
+      target = if steps > 0
+                 plies.find { |ply| ply > @game.ply } || plies.first
+               else
+                 plies.reverse.find { |ply| ply < @game.ply } || plies.last
+               end
+      @game.goto(target) if target
     end
 
     # The evaluation as a picture: a bar per move, a dot on the moves
@@ -1249,6 +1295,7 @@ module Chessclub
       @judged = analyst.verdicts.size
       @verdicts = analyst.verdicts
       @judgements = Review.of(@game, analyst.verdicts)
+      @moments = compute_moments
     end
 
     # The comments batch joins the cache once the summary is in too. A

@@ -39,6 +39,9 @@ one window. The layout follows the window, from wide to tall-and-narrow:
 - **The numbers around the board** — an evaluation bar, the engine's better
   move drawn as an arrow, captured material under the board, and for timed
   games the clock left after every move with a bar that drains with it.
+- **Key moments** — the moves that decided the game, as chips under the
+  move list: a click jumps to the move, and `N` and `P` walk from one to
+  the next.
 - **The evaluation picture** — under the move list, one bar per move:
   rising while White is better, sinking while Black is. A dot marks the
   moves that turned the game, and a click anywhere on the picture jumps
