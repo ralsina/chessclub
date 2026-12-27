@@ -15,7 +15,9 @@ module Chessclub
     # answer must not shadow theirs; v5 and v6 taught the coach who is
     # playing which side, and never to attribute the opponent's moves
     # to the player.
-    VERSION = 6
+    # 7: the accuracy curve was refitted, so every cached answer quoting
+    # the old numbers is stale.
+    VERSION = 7
 
     record Cached, summary : String, comments : Hash(Int32, String)
 
@@ -127,7 +129,8 @@ module Chessclub
       # change: the narrative cached under the old ones would be
       # replayed otherwise. v3 added the player — the narrative speaks
       # to them.
-      VERSION = 3
+      # 4: the phases' accuracy averages come from the refitted curve.
+      VERSION = 4
 
       def self.dir : String
         File.join(AnalysisCache.dir, "trends")

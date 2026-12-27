@@ -135,11 +135,14 @@ module Chessclub
       Accuracy.win_percent(Score.mate(-3), Side::White).should eq(0.0)
     end
 
-    it "scores a crushing blunder in the teens, and steady play 100" do
+    it "scores a crushing blunder near nothing, and steady play 100" do
       # A move that costs nothing scores exactly 100 — the formula's anchor.
       Accuracy.move(Score.new(0), Score.new(0), Side::White).should eq(100.0)
-      # +2.0 dropped to -3.0: a crushing blunder.
-      Accuracy.move(Score.new(200), Score.new(-300), Side::White).should be_close(12.9, 0.3)
+      # +2.0 dropped to -3.0: five pawns and most of the win gone.
+      Accuracy.move(Score.new(200), Score.new(-300), Side::White).should be_close(0.8, 0.2)
+      # A single pawn is already expensive: chess.com's own games put a
+      # game full of these in the sixties, not the nineties.
+      Accuracy.move(Score.new(0), Score.new(-100), Side::White).should be_close(35.0, 0.5)
       # Delivering the announced mate is not punished. (A delivered mate
       # is white-centric positive: the side to move — Black — is mated.)
       Accuracy.move(Score.mate(2), Score.new(10_000, 0), Side::White).should eq(100.0)
@@ -161,7 +164,9 @@ module Chessclub
 
       totals.white.should eq(100.0) # e4 lost nothing
       black = totals.black || raise "black moved in this game"
-      black.should be_close(20.8, 0.3)
+      # 1...e5 followed by a position worth -5.0: the game was given
+      # away, and the curve says so.
+      black.should be < 5.0
 
       # Not all of the positions are judged yet: no score is claimed.
       Accuracy.game(judgements, 3).should be_nil

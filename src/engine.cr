@@ -592,9 +592,21 @@ module Chessclub
   # this lands within a fraction of a point of it on ordinary games.
   module Accuracy
     CURVE = 0.00368208 # the logistic's slope, in inverse centipawns
-    GAIN  =   103.1668 # scales the curve so no drop scores 100
-    DECAY =    0.04354 # how fast accuracy falls per point of win chance lost
-    SHIFT =     3.1669 # keeps a move that loses nothing at exactly 100
+
+    # What a move's cost is made of: material thrown away, and win
+    # chance thrown away. Chess.com has never published its own formula,
+    # so these constants were fitted instead to the accuracy it reported
+    # for eight colours of four of the player's games on 2026-12-26
+    # (root-mean-square 6.7 points, worst 16): the measure stays our own,
+    # but it lands in the same range as theirs. Material is the term
+    # win chance cannot be: once a position is lost the probability has
+    # nowhere left to fall, and a player who keeps giving pieces would
+    # otherwise keep scoring well.
+    PAWN_WEIGHT = 0.05
+    PAWN_POWER  =  0.7
+    WIN_WEIGHT  = 0.11
+    # A mate is worth this much material, so no single move can cost more.
+    CAP_PAWNS = 20.0
 
     # Each side's accuracy over the whole game; a side that did not move
     # at all (or whose moves are not all judged) has none.
@@ -615,11 +627,15 @@ module Chessclub
     # toward single digits, and a move that improves the position
     # cannot score above 100.
     def self.move(before : Score, after : Score, mover : Side) : Float64
+      # Whose view the cost is measured from, and how much each effect
+      # of the move took.
+      lost = (before.for(mover).pawns - after.for(mover).pawns).clamp(0.0, CAP_PAWNS)
       drop = win_percent(before, mover) - win_percent(after, mover)
-      return 100.0 if drop <= 0.0
+      drop = drop.clamp(0.0, 100.0)
+      return 100.0 if lost <= 0.0 && drop <= 0.0
 
-      value = GAIN * Math.exp(-DECAY * drop) - SHIFT
-      value.clamp(0.0, 100.0)
+      cost = PAWN_WEIGHT * (lost**PAWN_POWER) + WIN_WEIGHT * drop
+      (100.0 * Math.exp(-cost)).clamp(0.0, 100.0)
     end
 
     # Both sides' accuracy over a game once every one of its moves is
