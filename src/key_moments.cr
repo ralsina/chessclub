@@ -42,5 +42,14 @@ module Chessclub
       picked.sort_by! { |moment| -moment.weight }
       picked.first(limit).sort_by!(&.ply)
     end
+
+    # The moment in that direction from `current`, among `plies` in
+    # move order: nil when there is none, so the buttons can dim and
+    # the keys do nothing.
+    def self.next(plies : Array(Int32), current : Int32, steps : Int32) : Int32?
+      return if plies.empty?
+
+      steps > 0 ? plies.find { |ply| ply > current } : plies.reverse.find { |ply| ply < current }
+    end
   end
 end

@@ -1285,16 +1285,37 @@ module Chessclub
     end
 
     # The next or previous moment in the game, for the N and P keys.
+    # The next or previous moment in the game, for the N and P keys.
+    # Nothing to go to is nothing: the buttons are dimmed in that case
+    # and the keys do the same as the buttons.
     private def jump_moment(steps : Int32) : Nil
-      return if @moments.empty?
+      return unless target = moment_ahead(steps)
 
-      plies = @moments.map(&.ply)
-      target = if steps > 0
-                 plies.find { |ply| ply > @game.ply } || plies.first
-               else
-                 plies.reverse.find { |ply| ply < @game.ply } || plies.last
-               end
-      @game.goto(target) if target
+      end_what_if
+      @game.goto(target)
+    end
+
+    # The moment in that direction from the move on the board, if there
+    # is one.
+    private def moment_ahead(steps : Int32) : Int32?
+      KeyMoments.next(@moments.map(&.ply), @game.ply, steps)
+    end
+
+    # Whether there is a move to step back to. On a what-if line at its
+    # first move, stepping back leaves the line, so there is one.
+    private def can_step_back? : Bool
+      return true if @branch
+
+      !@game.ply.zero?
+    end
+
+    # Whether there is a move to step forward to.
+    private def can_step_forward? : Bool
+      if branch = @branch
+        branch.ply < branch.size
+      else
+        @game.ply < @game.size
+      end
     end
 
     # The evaluation as a picture: a bar per move, a dot on the moves
@@ -1957,20 +1978,22 @@ module Chessclub
 
     private def draw_navigation(screen : Cui::Frame) : Nil
       screen.row(gap: 4) do
-        if screen.icon_button(Cui::CUI_ICON_SKIP_BACK, "To the start")
+        # Every button says whether it has anywhere to go: dimmed when
+        # it has not, so the row tells you where you are.
+        if screen.icon_button(Cui::CUI_ICON_SKIP_BACK, "To the start", disabled: @branch.nil? && @game.ply.zero?)
           to_the_game(:start)
-        elsif screen.icon_button(Cui::CUI_ICON_CHEVRON_LEFT, "Back a move")
+        elsif screen.icon_button(Cui::CUI_ICON_CHEVRON_LEFT, "Back a move", disabled: !can_step_back?)
           step_back
-        elsif screen.icon_button(Cui::CUI_ICON_CHEVRON_RIGHT, "Forward a move")
+        elsif screen.icon_button(Cui::CUI_ICON_CHEVRON_RIGHT, "Forward a move", disabled: !can_step_forward?)
           step_forward
-        elsif screen.icon_button(Cui::CUI_ICON_SKIP_FORWARD, "To the end")
+        elsif screen.icon_button(Cui::CUI_ICON_SKIP_FORWARD, "To the end", disabled: @branch.nil? && @game.ply >= @game.size)
           to_the_game(:end)
         end
         # The key moments, the same way the keys do it.
-        if screen.button("P", disabled: @moments.empty?)
+        if screen.button("P", disabled: moment_ahead(-1).nil?)
           jump_moment(-1)
         end
-        if screen.button("N", disabled: @moments.empty?)
+        if screen.button("N", disabled: moment_ahead(1).nil?)
           jump_moment(1)
         end
         screen.spacer

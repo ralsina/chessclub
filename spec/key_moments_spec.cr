@@ -36,6 +36,18 @@ module Chessclub
       moments.map(&.san).should eq(["e5", "d6", "Be7"])
     end
 
+    it "walks from moment to moment, and stops at the ends" do
+      plies = [4, 12, 20]
+      KeyMoments.next(plies, 0, 1).should eq(4)
+      KeyMoments.next(plies, 4, 1).should eq(12)
+      KeyMoments.next(plies, 12, -1).should eq(4)
+      # Nothing further: the button dims and the key does nothing.
+      KeyMoments.next(plies, 20, 1).should be_nil
+      KeyMoments.next(plies, 4, -1).should be_nil
+      # A game with no moments has nowhere to walk.
+      KeyMoments.next([] of Int32, 5, 1).should be_nil
+    end
+
     it "keeps only the worst few, and leaves quiet games alone" do
       judgements = {} of Int32 => Judgement
       (1..8).each { |ply| judgements[ply] = MomentFixtures.judgement(ply, Label::Mistake, 0.5 + ply / 10.0) }
