@@ -21,7 +21,9 @@ module Chessclub
     # its answers are written from.
     # 9: the coach is handed moves marked by whose they are, and the
     # relay's rules changed, so every cached answer is stale.
-    VERSION = 9
+    # 10: the coach is handed the moments that decided the game, with
+    # their grades, so the advice rests on them.
+    VERSION = 10
 
     record Cached, summary : String, comments : Hash(Int32, String)
 

@@ -107,7 +107,8 @@ describe Chessclub::Proxy do
       content = system["content"].as_s
       content.should contain("at most one or two short sentences")
       content.should contain("No greetings, no enthusiasm, no exclamation marks")
-      content.should contain("the engine's exact facts")
+      content.should contain("Ground every statement in the engine's facts")
+      content.should contain("one concrete habit, not a platitude")
       content.should start_with("You are a chess coach.")
 
       # With no system prompt of its own, the relay supplies one.

@@ -25,7 +25,7 @@ module Chessclub
     # two sentences, about the move that was played, from the facts the
     # engine gave.
     HOUSE_RULES = <<-RULES
-      Answer in at most one or two short sentences. No greetings, no enthusiasm, no exclamation marks. Only refer to the move just played and the engine's exact facts: the evaluation, the grade, the pieces and the lines the engine gave. The moves in the context are marked "you" and "opponent": a move marked "you" is the player's own and is called "your move", a move marked "opponent" is theirs and is called "your opponent's move".
+      Answer in at most one or two short sentences. No greetings, no enthusiasm, no exclamation marks. Ground every statement in the engine's facts: the evaluation, the grade, the pieces and the lines the engine gave. The advice must come from the moments and grades listed, and must be one concrete habit, not a platitude. The moves in the context are marked "you" and "opponent": a move marked "you" is the player's own and is called "your move", a move marked "opponent" is theirs and is called "your opponent's move".
       RULES
     WINDOW = 60.seconds
     # How long the relay keeps asking z.ai again after an "overloaded"

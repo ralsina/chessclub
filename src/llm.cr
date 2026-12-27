@@ -497,6 +497,7 @@ module Chessclub
           io << "The game so far: #{numbered_moves(game, player_side(game, user))}\n"
         end
         io << what_if if what_if
+        io << key_moments_block(game, judgements, player_side(game, user))
         io << position_block(game, verdicts, judgements, ply, comments)
         # And the ownership said once more, last: the model reads the
         # end of a long prompt best.
@@ -736,6 +737,37 @@ module Chessclub
     # can hand the coached player's own moves to their opponent — which
     # it did, on a game played with Black, while the sentence naming
     # their colour was in the very same context.
+    # The moves that decided the game, with the engine's grades and
+    # what each cost. Without these the coach is asked to summarise a
+    # game it has only the move list for, and it guesses which moves
+    # were the bad ones — which is where the useless advice came from.
+    private def self.key_moments_block(game : Game, judgements : Hash(Int32, Judgement),
+                                       player : Side?) : String
+      # The mistakes worth naming, and the moves worth keeping: the rest
+      # of the game is not the point.
+      worth = judgements.values
+        .select { |judgement| judgement.label.in?(Label::Blunder, Label::Mistake, Label::Inaccuracy, Label::Miss, Label::Great, Label::Brilliant) }
+        .sort_by! { |judgement| -judgement.loss }
+        .first(8)
+      return "" if worth.empty?
+
+      white_first = game.white_moves_first?
+      String.build do |io|
+        io << "\nThe moments that decided the game, with the engine's grades:\n"
+        worth.sort_by!(&.ply).each do |judgement|
+          san = game.moves[judgement.ply - 1]? || next
+          side = Review.mover_of(judgement.ply, white_first)
+          owner = mark_for(side, player)
+          # The move's number as the scoresheet has it — 11. Qc5, not a
+          # ply count: the model counts moves by what it reads.
+          number = (judgement.ply + 1) // 2
+          written = side.white? ? "#{number}. #{san}" : "#{number}...#{san}"
+          cost = judgement.loss >= 0 ? "#{judgement.loss.round(2)} pawns of value lost" : "#{(-judgement.loss).round(2)} pawns gained"
+          io << "#{written} (#{owner}) — #{judgement.label.label_name}, #{cost}\n"
+        end
+      end
+    end
+
     # Whose moves are whose, said at the end of the context where the
     # model reads it best.
     private def self.ownership_note(game : Game, user : String?) : String

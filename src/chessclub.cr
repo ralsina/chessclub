@@ -180,7 +180,7 @@ module Chessclub
   end
   # The coach's opening question, asked behind the scenes once the game
   # has been judged.
-  SUMMARY_QUESTION = "Summarize this game for the player: how it went, where it turned (the key mistakes and the chances), and one thing worth working on. A few sentences."
+  SUMMARY_QUESTION = "Summarize this game for the player: how it went, which of the moments listed decided it, and one concrete thing to practise next time — named as a habit, not a platitude. A few sentences."
   # The depths the engine menu offers.
   DEPTHS = [8, 10, 12, 14, 16, 18, 20]
 
