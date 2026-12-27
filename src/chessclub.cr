@@ -228,25 +228,53 @@ module Chessclub
   # settings window's too.
   def self.coach_from(provider : String, base_url : String?, model : String?,
                       api_key : String?) : Coach::Config?
-    provider = provider.downcase
-    if provider == "jimmy" || provider == "chatjimmy"
-      return Coach::Config.new("https://chatjimmy.ai/api/chat",
-        model || "llama3.1-8B", nil, provider: "jimmy")
-    end
-
-    if provider == "proxy"
+    case provider.downcase
+    when "jimmy", "chatjimmy"
+      jimmy_coach(model)
+    when "proxy"
       # The relay chooses the model and holds the key: its address is
       # all it takes. No address means there is no coach.
-      unless base_url.nil? || base_url.empty?
-        return Coach::Config.new(base_url, Proxy::DEFAULT_MODEL, nil, provider: "proxy")
-      end
+      proxy_coach(base_url)
+    else
+      openai_coach(base_url, model, api_key)
+    end
+  end
 
-      return
+  # The coach that needs no key at all.
+  private def self.jimmy_coach(model : String?) : Coach::Config
+    # The model field holds the z.ai model by default, and jimmy has its
+    # own: sending it a model it does not know would fail every time. A
+    # model named for jimmy is left alone.
+    chosen = model
+    chosen = "llama3.1-8B" if chosen.nil? || chosen.empty? || chosen == "glm-5.3-flash"
+    Coach::Config.new("https://chatjimmy.ai/api/chat", chosen, nil, provider: "jimmy")
+  end
+
+  # The coach through the user's own relay.
+  private def self.proxy_coach(base_url : String?) : Coach::Config?
+    return if base_url.nil? || base_url.empty?
+
+    Coach::Config.new(base_url, Proxy::DEFAULT_MODEL, nil, provider: "proxy")
+  end
+
+  # The coach at an endpoint of the user's own.
+  private def self.openai_coach(base_url : String?, model : String?, api_key : String?) : Coach::Config?
+    return if base_url.nil? || model.nil? || base_url.empty? || model.empty?
+
+    # No key means the other end will refuse every request. Rather than
+    # send them, the coach talks to jimmy, which needs no key at all: the
+    # user is not left with a coach that cannot answer.
+    if keyless?(api_key, base_url)
+      return jimmy_coach(model)
     end
 
-    if base_url && model && !base_url.empty? && !model.empty?
-      Coach::Config.new(base_url, model, api_key)
-    end
+    Coach::Config.new(base_url, model, api_key)
+  end
+
+  # Whether the endpoint they named needs no key of their own: the
+  # default one does, and their own server may not.
+  private def self.keyless?(api_key : String?, base_url : String) : Bool
+    (api_key.nil? || api_key.empty?) && base_url == Proxy::DEFAULT_UPSTREAM
   end
 
   # Which site the games are fetched from, as the options say.

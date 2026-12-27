@@ -119,6 +119,8 @@ module Chessclub
               label(screen, Lang.t("provider"))
               pick_provider(screen)
             end
+            screen.text(Lang.t("jimmy is free and needs no key; the proxy is a relay you run yourself."),
+              size: 12, nowrap: true, color: screen.token_color(LibCui::Token::TextMuted))
             screen.row(gap: 12, align: 1) do
               label(screen, "endpoint")
               screen.text_input("settings-base", @base_buf, "https://api.z.ai/api/coding/paas/v4", grow: true)

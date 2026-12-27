@@ -291,4 +291,31 @@ describe Chessclub do
     Chessclub.coach_from("proxy", "", nil, nil).should be_nil
     Chessclub.coach_from("openai", "http://127.0.0.1:8080/v1", "m", "k").try(&.provider).should eq("openai")
   end
+
+  it "falls back to jimmy when the default endpoint has no key" do
+    # A user with no key would have every request refused; jimmy needs
+    # none, so the coach talks to it instead of failing.
+    coach = Chessclub.coach_from("openai", Chessclub::Proxy::DEFAULT_UPSTREAM, "glm-5.3-flash", nil)
+    coach.should_not be_nil
+    coach.try do |config|
+      config.provider.should eq("jimmy")
+      config.api_key.should be_nil
+      config.base_url.should contain("chatjimmy.ai")
+    end
+
+    # With a key, the endpoint they named is used.
+    Chessclub.coach_from("openai", Chessclub::Proxy::DEFAULT_UPSTREAM, "glm-5.3-flash", "k")
+      .try(&.provider).should eq("openai")
+
+    # Choosing jimmy in the settings sends it its own model, not the
+    # z.ai one the model field holds by default.
+    Chessclub.coach_from("jimmy", "http://127.0.0.1:8080/v1", "glm-5.3-flash", nil)
+      .try(&.model).should eq("llama3.1-8B")
+    Chessclub.coach_from("jimmy", "http://127.0.0.1:8080/v1", "llama3.1-8B", nil)
+      .try(&.model).should eq("llama3.1-8B")
+
+    # And an endpoint of their own is left alone: it may need no key.
+    Chessclub.coach_from("openai", "http://127.0.0.1:11434/v1", "llama3", nil)
+      .try(&.provider).should eq("openai")
+  end
 end
