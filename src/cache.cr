@@ -17,7 +17,9 @@ module Chessclub
     # to the player.
     # 7: the accuracy curve was refitted, so every cached answer quoting
     # the old numbers is stale.
-    VERSION = 7
+    # 8: the coach is now handed a colour-marked move list, which is what
+    # its answers are written from.
+    VERSION = 8
 
     record Cached, summary : String, comments : Hash(Int32, String)
 

@@ -379,7 +379,7 @@ module Chessclub
       verdicts = {} of Int32 => Verdict
       text = CoachContext.of(game, verdicts, {7 => judgement}, 7)
       text.should contain("Adolf Anderssen vs Lionel Kieseritzky")
-      text.should contain("1. e4 e5 2. Qh5 Nc6")
+      text.should contain("1. e4(W) e5(B) 2. Qh5(W) Nc6(B)")
       text.should contain("move 7, Qxf7#")
       text.should contain("blunder, giving up 19.9 pawns")
       text.should contain("Evaluation before the move: +0.10, after: M0")
@@ -409,6 +409,15 @@ module Chessclub
 
       spectator = CoachContext.of(game, {} of Int32 => Verdict, {} of Int32 => Judgement, 0, user: "zoe")
       spectator.should contain("reviewing this game as a spectator")
+      # Every move of the list carries the colour that played it, so a
+      # move number cannot be read as the coached player's own.
+      marked = CoachContext.of(game, {} of Int32 => Verdict, {} of Int32 => Judgement, 0, user: "Erik")
+      list = marked.lines.find(&.starts_with?("The game so far")) || raise "no list"
+      list.should contain("e4(W)")
+      list.should contain("e5(B)")
+      # And the per-move comments are told who they are about.
+      comments = CoachContext.comments(game, {} of Int32 => Judgement, {} of Int32 => Verdict, "Erik")
+      comments.should contain("playing Black")
     end
 
     it "summarizes a whole game, move by move" do

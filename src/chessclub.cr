@@ -1325,7 +1325,8 @@ module Chessclub
       # The comments get the fullest picture: per-ply facts and, for the
       # moves worth regretting, the line the engine wanted instead.
       verdicts = @verdicts
-      coach.request_comments(CoachContext.comments(@game, @judgements, verdicts), @game.moves)
+      coach.request_comments(CoachContext.comments(@game, @judgements, verdicts,
+        @user.empty? ? nil : @user), @game.moves)
     end
 
     # What the engine made of the position on the board.

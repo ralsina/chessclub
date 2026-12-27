@@ -475,7 +475,9 @@ module Chessclub
         io << player_line(game, user) if user && !user.empty?
         io << "The opening: #{game.opening_label}.\n" if game.opening_label
         io << "Evaluations are from white's point of view.\n"
-        io << "The game so far: #{numbered_moves(game)}\n" unless game.moves.empty?
+        unless game.moves.empty?
+          io << "The game so far, each move marked (W)hite or (B)lack: #{numbered_moves(game)}\n"
+        end
         io << what_if if what_if
         io << position_block(game, verdicts, judgements, ply, comments)
       end
@@ -533,9 +535,10 @@ module Chessclub
     # wanted instead. The more of the "why" the model is handed, the
     # less it has to invent.
     def self.comments(game : Game, judgements : Hash(Int32, Judgement),
-                      verdicts : Hash(Int32, Verdict)) : String
+                      verdicts : Hash(Int32, Verdict), user : String? = nil) : String
       String.build do |io|
         io << "#{game.white} vs #{game.black}, result #{game.result.empty? ? "unfinished" : game.result}.\n"
+        io << player_line(game, user) if user && !user.empty?
         io << "Evaluations are from white's point of view.\n"
         io << "The moves, one line per ply, with what the engine saw:\n"
         position = Position.new(game.start_fen)
@@ -703,14 +706,29 @@ module Chessclub
     end
 
     # The moves as "1. e4 e5 2. f4 exf4".
+    # The moves as numbered pairs, each marked with the colour that
+    # played it: "(W)" for White, "(B)" for Black. A list of bare SAN
+    # moves reads as White's whenever the number is whole, so a model
+    # can hand the coached player's own moves to their opponent — which
+    # it did, on a game played with Black, while the sentence naming
+    # their colour was in the very same context.
     private def self.numbered_moves(game : Game) : String
-      String.build do |io|
-        ((game.size + 1) // 2).times do |index|
-          io << " " unless index == 0
-          io << "#{index + 1}. #{game.moves[index * 2]}"
-          io << " #{game.moves[index * 2 + 1]}" if game.moves.size > index * 2 + 1
-        end
+      white_first = game.white_moves_first?
+      rows = [] of String
+      ((game.size + 1) // 2).times do |index|
+        pair = [move_mark(game, index * 2 + 1, white_first),
+                move_mark(game, index * 2 + 2, white_first)].compact.join(" ")
+        rows << "#{index + 1}. #{pair}"
       end
+      rows.join(" ")
+    end
+
+    # One ply of the list: the move and the colour that played it. Nil
+    # when the game has no move there.
+    private def self.move_mark(game : Game, ply : Int32, white_first : Bool) : String?
+      san = game.moves[ply - 1]? || return
+      side = Review.mover_of(ply, white_first)
+      "#{san}(#{side.white? ? "W" : "B"})"
     end
   end
 end
