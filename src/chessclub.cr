@@ -1054,10 +1054,25 @@ module Chessclub
     end
 
     # What a click on the board or an arrow key does to the game.
+    # Whether the screen's keys are the user's: the chat box takes them
+    # while it has the keyboard.
+    private def keys_active? : Bool
+      !@panel.input_focused?
+    end
+
     private def react_to_input(screen : Cui::Frame, clicked : Square?) : Nil
       if clicked
         click(clicked)
-      elsif screen.key_pressed?(LibCui::Key::Left)
+      elsif keys_active?
+        react_to_keys(screen)
+      end
+    end
+
+    # The keys of the review: stepping through the game and walking
+    # between the key moments. They stand down while the chat box has
+    # the keyboard.
+    private def react_to_keys(screen : Cui::Frame) : Nil
+      if screen.key_pressed?(LibCui::Key::Left)
         step_back
       elsif screen.key_pressed?(LibCui::Key::Right)
         step_forward

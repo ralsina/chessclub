@@ -55,6 +55,11 @@ module Chessclub
     # copy-selection button appears while it is set.
     @copy_selection_text : String? = nil
     @chat_buffer : Bytes = Bytes.new(1024)
+    # Whether the chat box holds the keyboard: the screens that answer
+    # to keys stand down while it does, so typing "n" does not also
+    # jump the game to its next key moment.
+    getter? input_focused : Bool = false
+
     # Follow the conversation: the last entry's place in the scroll, and
     # whether to bring it to the top of the view.
     @chat_last_top : Float64 = 0.0
@@ -267,6 +272,8 @@ module Chessclub
       if coach
         screen.row(gap: 6) do
           result = screen.text_input("chat-input", @chat_buffer, input_hint, disabled: !locked.nil?, grow: true)
+          @input_focused = true if result.focused?
+          @input_focused = false if result.blurred?
           clicked = screen.icon_button(Cui::CUI_ICON_SEND, "Send", disabled: !locked.nil?)
           if (result.submitted? || clicked) && !coach.thinking? && locked.nil?
             length = @chat_buffer.index(0_u8) || @chat_buffer.size
