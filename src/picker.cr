@@ -70,15 +70,19 @@ module Chessclub
     @depth : Int32
     # What is known about each game, in the list's own order.
     @facts : Array(Facts) = [] of Facts
+    # Where the list starts, as laid out last frame.
+    @list_top : Int32 = FIRST_TOP
     # Each game's end-position board, by its canvas id.
     @boards : Hash(String, Board) = {} of String => Board
     # The engines whose verdicts may be cached.
     @fingerprints : Array(String)
     # How wide a game's card is, and the gap between cards.
-    CARD_WIDTH  = 264
-    CARD_HEIGHT = 200
-    CARD_GAP    =  12
-    BOARD_SIZE  = 104
+    CARD_WIDTH = 264
+    CARD_GAP   =  12
+    BOARD_SIZE = 104
+    # The list's first frame guesses where it starts, before the row
+    # above it has been laid out at all.
+    FIRST_TOP = 210
     # The settings gear in the header was clicked this frame.
     @settings_requested : Bool = false
     # The Trends button was clicked this frame.
@@ -213,15 +217,30 @@ module Chessclub
     end
 
     private def draw_actions(screen : Cui::Frame) : Nil
-      screen.row(gap: 8) do
+      # On a narrow window the title takes a line of its own: beside it
+      # the buttons clip to "Tre…" and "Impo…".
+      if screen.viewport_size.x < 640
         screen.heading(Lang.t("Latest games"), 3)
-        screen.spacer
-        @trends_requested = true if games_shown? && screen.button(Lang.t("Trends"))
-        @practice_requested = true if screen.button(Lang.t("Practice"))
-        @puzzles_requested = true if screen.button(Lang.t("Puzzles"))
-        @import_open = true if screen.button(Lang.t("Import…"))
-        fetch if @failed && screen.button(Lang.t("Try again"))
+        screen.row(gap: 8) do
+          draw_buttons(screen)
+        end
+      else
+        screen.row(gap: 8) do
+          screen.heading(Lang.t("Latest games"), 3)
+          screen.spacer
+          draw_buttons(screen)
+        end
       end
+    end
+
+    # Where the list can be opened from, and where a failed fetch is
+    # tried again.
+    private def draw_buttons(screen : Cui::Frame) : Nil
+      @trends_requested = true if games_shown? && screen.button(Lang.t("Trends"))
+      @practice_requested = true if screen.button(Lang.t("Practice"))
+      @puzzles_requested = true if screen.button(Lang.t("Puzzles"))
+      @import_open = true if screen.button(Lang.t("Import…"))
+      fetch if @failed && screen.button(Lang.t("Try again"))
     end
 
     # Whether the list has games to look at: the Trends button and
@@ -256,12 +275,22 @@ module Chessclub
       elsif (games = @games) && games.empty?
         screen.text(Lang.t("No games in the last two months."))
       elsif games
-        # The cards fill whatever the window offers below its header,
-        # in as many columns as fit.
+        # The cards fill the window: as many columns as fit, each as
+        # wide as the window divided between them, and the list as tall
+        # as what is left below the buttons.
         viewport = screen.viewport_size
-        height = (viewport.y.to_i - 210).clamp(180, 720)
         inner = viewport.x.to_i - 40
         columns = ((inner + CARD_GAP) // (CARD_WIDTH + CARD_GAP)).clamp(1, 8)
+        card_w = (inner - (columns - 1) * CARD_GAP) // columns
+        # Where the list starts is what the row above it ended at, as the
+        # toolkit laid it out: the first frame guesses, and asks again.
+        above = screen.last_rect
+        top = above.h > 0 ? (above.y + above.h).to_i : FIRST_TOP
+        if top != @list_top
+          @list_top = top
+          screen.request_frames
+        end
+        height = (viewport.y.to_i - top - 16).clamp(160, 2000)
         screen.scroll(id: "games", height: height) do
           screen.column(gap: CARD_GAP) do
             first_in_row = 0
@@ -271,8 +300,10 @@ module Chessclub
                   index = first_in_row + column
                   # One size per cell, whatever its text asks for: the
                   # cards then line up in columns down the rows.
-                  screen.fixed_box(LibCui::Dir::Column, CARD_WIDTH, 0, height: CARD_HEIGHT) do
-                    draw_card(screen, game, @facts[index]? || Facts::NONE)
+                  # One width per cell, so the cards line up in columns;
+                  # their height is what they hold, so the gaps show.
+                  screen.fixed_box(LibCui::Dir::Column, card_w, 0) do
+                    draw_card(screen, game, @facts[index]? || Facts::NONE, card_w)
                   end
                 end
               end
@@ -286,12 +317,12 @@ module Chessclub
     # One game as a card: how it ended on the board, who it was against
     # and how it went, what was played, and the grades when there are
     # any. A click anywhere on it opens the review.
-    private def draw_card(screen : Cui::Frame, game : Summary, facts : Facts) : Nil
+    private def draw_card(screen : Cui::Frame, game : Summary, facts : Facts, width : Int32) : Nil
       from_board = nil
       # The text lines clip to what the card has left; they must not
       # decide how wide it is.
-      text_w = CARD_WIDTH - 20 - BOARD_SIZE - 10
-      lines_w = CARD_WIDTH - 20
+      text_w = width - 20 - BOARD_SIZE - 10
+      lines_w = width - 20
       clicked = screen.card(clickable: true, pad: 10) do
         screen.row(gap: 10) do
           from_board = draw_end_board(screen, game, facts)
