@@ -19,7 +19,9 @@ module Chessclub
     # the old numbers is stale.
     # 8: the coach is now handed a colour-marked move list, which is what
     # its answers are written from.
-    VERSION = 8
+    # 9: the coach is handed moves marked by whose they are, and the
+    # relay's rules changed, so every cached answer is stale.
+    VERSION = 9
 
     record Cached, summary : String, comments : Hash(Int32, String)
 
@@ -132,7 +134,8 @@ module Chessclub
       # replayed otherwise. v3 added the player — the narrative speaks
       # to them.
       # 4: the phases' accuracy averages come from the refitted curve.
-      VERSION = 4
+      # 5: the relay's rules changed, so the digests' answers are stale.
+      VERSION = 5
 
       def self.dir : String
         File.join(AnalysisCache.dir, "trends")

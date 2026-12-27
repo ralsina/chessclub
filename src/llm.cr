@@ -41,6 +41,10 @@ module Chessclub
       describe the coached player's own moves: when a move was the
       opponent's, say so — "your opponent's 6.b4" — never attribute an
       opponent's move to the player, whichever side it was on.
+      The moves in the context are marked "you" and "opponent". A move
+      marked "you" is the player's: call it "your move". A move marked
+      "opponent" is theirs: call it "your opponent's move". Never call
+      the player's own move "White's" or "Black's".
       TEXT
 
     # Everything the coach has said, as one pasteable text: its replies
@@ -453,6 +457,18 @@ module Chessclub
   module CoachContext
     # Who the review is for, as the context says it: one of the players,
     # or a spectator.
+    # Which side the coached player played, when they played it at all.
+    private def self.player_side(game : Game, user : String?) : Side?
+      return if user.nil? || user.empty?
+
+      case user.downcase
+      when game.white.downcase then Side::White
+      when game.black.downcase then Side::Black
+      else
+        # A spectator: the moves keep their colours.
+      end
+    end
+
     private def self.player_line(game : Game, user : String) : String
       # Weak models hang "you" on both sides' moves: spell out which
       # side of the move list is theirs, colour by colour.
@@ -473,13 +489,18 @@ module Chessclub
         io << "#{game.white} vs #{game.black}, result #{game.result.empty? ? "unfinished" : game.result}.\n"
         io << "How it ended: #{game.outcome}.\n" if game.outcome
         io << player_line(game, user) if user && !user.empty?
-        io << "The opening: #{game.opening_label}.\n" if game.opening_label
+        # "The game started with the opening": the label belongs to the
+        # game, and the model was quick to hand it to the player.
+        io << "The game started with the opening: #{game.opening_label}.\n" if game.opening_label
         io << "Evaluations are from white's point of view.\n"
         unless game.moves.empty?
-          io << "The game so far, each move marked (W)hite or (B)lack: #{numbered_moves(game)}\n"
+          io << "The game so far: #{numbered_moves(game, player_side(game, user))}\n"
         end
         io << what_if if what_if
         io << position_block(game, verdicts, judgements, ply, comments)
+        # And the ownership said once more, last: the model reads the
+        # end of a long prompt best.
+        io << ownership_note(game, user)
       end
     end
 
@@ -536,6 +557,7 @@ module Chessclub
     # less it has to invent.
     def self.comments(game : Game, judgements : Hash(Int32, Judgement),
                       verdicts : Hash(Int32, Verdict), user : String? = nil) : String
+      player = player_side(game, user)
       String.build do |io|
         io << "#{game.white} vs #{game.black}, result #{game.result.empty? ? "unfinished" : game.result}.\n"
         io << player_line(game, user) if user && !user.empty?
@@ -547,10 +569,11 @@ module Chessclub
           move = game.move_at(ply)
           next unless move
 
-          io << comments_line(game, judgements, verdicts, position, ply, san, move)
+          io << comments_line(game, judgements, verdicts, position, ply, san, move, player)
           io << "\n"
         end
         io << "How it ended: #{game.outcome}\n" if game.outcome
+        io << ownership_note(game, user)
       end
     end
 
@@ -559,10 +582,11 @@ module Chessclub
     # stays in step with the game.
     private def self.comments_line(game : Game, judgements : Hash(Int32, Judgement),
                                    verdicts : Hash(Int32, Verdict), position : Position,
-                                   ply : Int32, san : String, move : Move) : String
+                                   ply : Int32, san : String, move : Move,
+                                   player : Side?) : String
       mover = Review.mover_of(ply, game.white_moves_first?)
       String.build do |io|
-        io << "#{ply}| #{san} (#{mover.white? ? "White" : "Black"}"
+        io << "#{ply}| #{san} (#{mark_for(mover, player)}"
         io << ", takes a #{move.captured.to_s.downcase}" if move.captured
         io << ")"
 
@@ -712,23 +736,46 @@ module Chessclub
     # can hand the coached player's own moves to their opponent — which
     # it did, on a game played with Black, while the sentence naming
     # their colour was in the very same context.
-    private def self.numbered_moves(game : Game) : String
+    # Whose moves are whose, said at the end of the context where the
+    # model reads it best.
+    private def self.ownership_note(game : Game, user : String?) : String
+      side = player_side(game, user)
+      return "" if side.nil?
+
+      "The moves marked (you) are the player's own moves; the moves marked (opponent) belong to the other player. " \
+      "Only ever call a (you) move the player's, and an (opponent) move the opponent's.\n"
+    end
+
+    # The moves, each marked with the side that played it as "you" or
+    # "opponent" when the player is one of them: a colour asks the model
+    # to work out whose move it is, and this model gets that wrong —
+    # it handed the player's own move to their opponent, with the
+    # instruction that says otherwise sitting in the same context.
+    private def self.numbered_moves(game : Game, player : Side?) : String
       white_first = game.white_moves_first?
       rows = [] of String
       ((game.size + 1) // 2).times do |index|
-        pair = [move_mark(game, index * 2 + 1, white_first),
-                move_mark(game, index * 2 + 2, white_first)].compact.join(" ")
+        pair = [move_mark(game, index * 2 + 1, white_first, player),
+                move_mark(game, index * 2 + 2, white_first, player)].compact.join(" ")
         rows << "#{index + 1}. #{pair}"
       end
       rows.join(" ")
     end
 
-    # One ply of the list: the move and the colour that played it. Nil
-    # when the game has no move there.
-    private def self.move_mark(game : Game, ply : Int32, white_first : Bool) : String?
+    # One ply of the list: the move and who played it. Nil when the
+    # game has no move there.
+    private def self.move_mark(game : Game, ply : Int32, white_first : Bool, player : Side?) : String?
       san = game.moves[ply - 1]? || return
       side = Review.mover_of(ply, white_first)
-      "#{san}(#{side.white? ? "W" : "B"})"
+      "#{san}(#{mark_for(side, player)})"
+    end
+
+    # The mark for a side: whose move it is, from the player's side of
+    # the board.
+    private def self.mark_for(side : Side, player : Side?) : String
+      return side.white? ? "W" : "B" if player.nil?
+
+      side == player ? "you" : "opponent"
     end
   end
 end

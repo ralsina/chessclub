@@ -379,6 +379,7 @@ module Chessclub
       verdicts = {} of Int32 => Verdict
       text = CoachContext.of(game, verdicts, {7 => judgement}, 7)
       text.should contain("Adolf Anderssen vs Lionel Kieseritzky")
+      # With no player named, the moves keep their colours.
       text.should contain("1. e4(W) e5(B) 2. Qh5(W) Nc6(B)")
       text.should contain("move 7, Qxf7#")
       text.should contain("blunder, giving up 19.9 pawns")
@@ -413,8 +414,10 @@ module Chessclub
       # move number cannot be read as the coached player's own.
       marked = CoachContext.of(game, {} of Int32 => Verdict, {} of Int32 => Judgement, 0, user: "Erik")
       list = marked.lines.find(&.starts_with?("The game so far")) || raise "no list"
-      list.should contain("e4(W)")
-      list.should contain("e5(B)")
+      # The player is Black here, so their moves are the second of
+      # each pair: marked "you", and the other side "opponent".
+      list.should contain("e4(opponent)")
+      list.should contain("e5(you)")
       # And the per-move comments are told who they are about.
       comments = CoachContext.comments(game, {} of Int32 => Judgement, {} of Int32 => Verdict, "Erik")
       comments.should contain("playing Black")
@@ -462,9 +465,9 @@ module Chessclub
       game = Game.load(SCHOLARS_MATE)
 
       text = CoachContext.comments(game, {} of Int32 => Judgement, {} of Int32 => Verdict)
-      text.should contain("1| e4 (White)")
-      text.should contain("2| e5 (Black)")
-      text.should contain("7| Qxf7# (White, takes a pawn), checkmate")
+      text.should contain("1| e4 (W)")
+      text.should contain("2| e5 (B)")
+      text.should contain("7| Qxf7# (W, takes a pawn), checkmate")
       text.should contain("Evaluations are from white's point of view")
     end
 
