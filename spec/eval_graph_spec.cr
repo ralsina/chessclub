@@ -54,5 +54,16 @@ module Chessclub
       # The scale is the game's own range: this one swings three pawns.
       graph.scale.should eq(3.0)
     end
+
+    it "does not let one mate flatten the whole picture" do
+      verdicts = {} of Int32 => Verdict
+      20.times { |ply| verdicts[ply + 1] = Verdict.new(ply + 1, Score.new(30), nil, nil, [] of Line) }
+      # And a mate at the end, worth twenty pawns.
+      verdicts[21] = Verdict.new(21, Score.mate(1), nil, nil, [] of Line)
+      graph = EvalGraph.new
+      graph.show(verdicts, [] of Int32)
+      # The scale follows the quiet play, not the mate.
+      graph.scale.should be < 1.0
+    end
   end
 end

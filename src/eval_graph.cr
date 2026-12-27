@@ -71,9 +71,12 @@ module Chessclub
         @scores[ply] = verdict.score.pawns if ply >= 1 && ply <= @count
       end
       # The scale: the game's own range, so its swings fill the picture.
-      peak = 0.0
-      (1..@count).each { |ply| peak = Math.max(peak, @scores[ply].abs) }
-      @scale = peak.clamp(MIN_SCALE, MAX_SCALE)
+      # Not its peak: a mate at the end is twenty pawns, and a scale
+      # taken from it would flatten everything before it.
+      magnitudes = (1..@count).map { |ply| @scores[ply].abs }
+      magnitudes.sort!
+      typical = magnitudes.empty? ? 0.0 : magnitudes[(magnitudes.size * 9) // 10]
+      @scale = typical.clamp(MIN_SCALE, MAX_SCALE)
       @turned.fill(0_u8)
       turns.each do |ply|
         @turned[ply] = 1_u8 if ply >= 1 && ply <= @count
