@@ -523,6 +523,7 @@ lib LibCui
 
   # Text
   fun heading = cui_heading(ui : Void*, text : LibC::Char*, level : LibC::Int)
+  fun link = cui_link(ui : Void*, text : LibC::Char*) : Bool
   fun text_ex = cui_text_ex(ui : Void*, text : LibC::Char*, opts : TextOpts*)
   fun label = cui_label(ui : Void*, text : LibC::Char*)
   fun spinner = cui_spinner(ui : Void*, size : LibC::Float)

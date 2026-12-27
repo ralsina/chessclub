@@ -115,6 +115,12 @@ module Cui
 
     # -- Leaves --------------------------------------------------------------
 
+    # A link, drawn as one: it reads as part of a sentence and is
+    # clickable. Returns true exactly on the frame it is clicked.
+    def link(text : String) : Bool
+      LibCui.link(@ui, text)
+    end
+
     def heading(text : String, level : Int = 1) : Nil
       LibCui.heading(@ui, text, level.to_i)
     end

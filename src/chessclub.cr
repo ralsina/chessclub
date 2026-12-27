@@ -22,6 +22,7 @@ require "./puzzles"
 require "./picker"
 require "./eval_graph"
 require "./key_moments"
+require "./move_links"
 
 # Chessclub: a chess board with your games on it, to step through them.
 module Chessclub
@@ -919,6 +920,13 @@ module Chessclub
         @ready = true
       end
       @panel = CoachPanel.new(@coach, @coach_note)
+      # The coach's words link the moves it names: a click goes to the
+      # move, off any what-if line.
+      @panel.moves = @game.moves
+      @panel.on_move = ->(move_ply : Int32) do
+        end_what_if
+        @game.goto(move_ply)
+      end
       @panel.balloon = -> { balloon_text }
       @panel.note_line = -> { chat_note }
       @panel.copy_source = -> { coach_copy_text }
@@ -1010,6 +1018,10 @@ module Chessclub
         draw_blocked(screen)
         return :stay
       end
+      # A what-if line shows its own moves; the coach's links are the
+      # game's.
+      @panel.moves = @game.moves
+      @panel.current_ply = @game.ply
 
       clicked : Square? = nil
       back = false

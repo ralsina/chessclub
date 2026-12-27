@@ -1,5 +1,6 @@
 require "./cui"
 require "./llm"
+require "./move_links"
 
 module Chessclub
   # The coach's place on a screen: the face with its word balloon, the
@@ -55,6 +56,15 @@ module Chessclub
     # copy-selection button appears while it is set.
     @copy_selection_text : String? = nil
     @chat_buffer : Bytes = Bytes.new(1024)
+    # The game's moves, one per ply, when the screen has a game to jump
+    # around in: the coach's text then links every move it names. Empty
+    # leaves the text as plain markdown.
+    property moves : Array(String) = [] of String
+    # The move on the board, to prefer when a move's name is ambiguous.
+    property current_ply : Int32 = 0
+    # What a click on a move does.
+    property on_move : Proc(Int32, Nil)? = nil
+
     # Whether the chat box holds the keyboard: the screens that answer
     # to keys stand down while it does, so typing "n" does not also
     # jump the game to its next key moment.
@@ -189,6 +199,39 @@ module Chessclub
       to > from ? String.new(@copy_buffer[from, to - from]) : nil
     end
 
+    # A move as it is written in the coach's text: a piece letter and a
+    # square, a pawn move, or castling, with its check or mate mark.
+    # The coach's words with the moves in them clickable. Every word is
+    # its own node: a text node takes the width it is given, so a whole
+    # phrase in one would push the next link onto a line of its own.
+    private def draw_answer(screen : Cui::Frame, content : String) : Nil
+      content.split(/\n\s*\n/).each do |paragraph|
+        text = paragraph.strip
+        next if text.empty?
+
+        if text.starts_with?("### ")
+          screen.heading(text.lchop("### ").strip, 4)
+          next
+        end
+        text.split('\n').each do |line|
+          line = line.strip
+          next if line.empty?
+
+          screen.row(wrap: true, gap: 4) do
+            MoveLinks.of(line, @moves, @current_ply).each do |piece|
+              if ply = piece.ply
+                if screen.link(piece.text) && (handler = @on_move)
+                  handler.call(ply)
+                end
+              else
+                screen.text(piece.text, color: screen.token_color(LibCui::Token::Foreground))
+              end
+            end
+          end
+        end
+      end
+    end
+
     private def draw_messages(screen : Cui::Frame, messages : Array(Coach::ChatMessage)) : Nil
       screen.fixed_box(LibCui::Dir::Column, @width - 24, gap: 12) do
         messages.each_with_index do |message, index|
@@ -213,7 +256,11 @@ module Chessclub
           elsif message.role == "error"
             screen.text(message.content, color: screen.token_color(LibCui::Token::Warning))
           else
-            screen.markdown("coach-#{index}", message.content)
+            if @moves.empty?
+              screen.markdown("coach-#{index}", message.content)
+            else
+              draw_answer(screen, message.content)
+            end
           end
         end
         if @coach.try(&.thinking?)

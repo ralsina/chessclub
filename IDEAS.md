@@ -49,7 +49,7 @@ Suggested implementation order from foundational prerequisites through high-leve
 - **Why:** Instant visual overview of the whole game's momentum. Click any spike to jump to that ply, with a subtle marker showing where time trouble began (from `%clk` data).
 - **Touches:** `src/board.cr` or new `src/ui/eval_graph.cr`, `src/chessclub.cr`
 
-### 9. Clickable / Hover-Preview Moves in Coach Text *(medium)*
+### 9. ~~Clickable / Hover-Preview Moves in Coach Text~~ *(clickable done 2026-12-27: the moves the coach names are links to where they were played; hovering to preview the arrow is still open)*
 - **Why:** When the coach writes `Be7`, `Qxg7+`, or `19... b5`, hovering draws an arrow on the board and clicking jumps to that ply (or starts a what-if preview). Bridges prose and board visualization — huge for 800–1600 Elo players.
 - **Touches:** `src/llm.cr` / `src/ui/coach_panel.cr`, `src/board.cr` (`arrow_cache`), `src/rules.cr` (`San.find`)
 
