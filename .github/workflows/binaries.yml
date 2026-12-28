@@ -5,9 +5,14 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   # A static musl binary, built in the official Alpine Crystal image —
@@ -15,9 +20,10 @@ jobs:
   # arm runners (they queue forever; corralon hit the same wall).
   linux:
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
     container: crystallang/crystal:1.22.1-alpine
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build tools and static libraries
         # Alpine ships no static Xau, so that one little library is
         # built from source into the linker's path.
@@ -34,14 +40,14 @@ jobs:
           ninja -C build >/dev/null
           cp build/libXau.a /usr/lib/libXau.a
       - name: Install shards
-        run: shards install
+        run: shards install --frozen
       - name: Specs
         run: crystal spec
       - name: Build
         run: |
           mkdir -p bin
           crystal build --static src/chessclub_main.cr -o bin/chessclub-linux-amd64
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: chessclub-linux-amd64
           path: bin/chessclub-linux-amd64
@@ -62,40 +68,37 @@ jobs:
           - runner: macos-15
             arch: arm64
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
     env:
       CUI_BACKEND: sdl2
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Libraries
         run: brew install sdl2 pkg-config
       - uses: crystal-lang/install-crystal@v1
         with:
           crystal: "1.22.1"
       - name: Install shards
-        run: shards install
+        run: shards install --frozen
       - name: Build
         run: |
           mkdir -p bin
           crystal build src/chessclub_main.cr -o bin/chessclub-macos-${{ matrix.arch }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: chessclub-macos-${{ matrix.arch }}
           path: bin/chessclub-macos-${{ matrix.arch }}
           if-no-files-found: error
 
-  # Best effort: Crystal's Windows support is a preview, and the build
-  # needs an msys2 toolchain for the C and C++ of the vendored
-  # libraries. Its flakiness must never block the rest.
-  #
-  # State of the chase: msys2 packages ✓, SDL2 .pc path ✓, the source
-  # compiles ✓ (pump rewrite; no POSIX reads; no libvterm/pthread/m
-  # annotations). Linking is the wall: with MSVC (the runner's
-  # default) the mingw-built archives are "invalid or corrupt"; with
-  # CC=gcc crystal 1.22's own compiler crashes in codegen. A Windows
-  # binary needs either a fixed crystal release or a full MSVC+vcpkg
-  # port — a project of its own, like corralon concluded.
+  # Experimental and currently broken: Crystal 1.22.1 crashes in codegen
+  # on Windows (`Regex match error: UTF-8 error: illegal byte (0xfe or
+  # 0xff)` in compiler.cr's gsub). Kept for manual `workflow_dispatch`
+  # runs so it neither fails nor burns runner minutes on every push/PR,
+  # and never blocks a release.
   windows:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
+    timeout-minutes: 20
     continue-on-error: true
     defaults:
       run:
@@ -103,7 +106,7 @@ jobs:
     env:
       CUI_BACKEND: sdl2
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: msys2/setup-msys2@v2
         with:
           update: true
@@ -119,7 +122,7 @@ jobs:
         with:
           crystal: "1.22.1"
       - name: Install shards
-        run: shards install
+        run: shards install --frozen
       - name: Build
         # Everything we link is mingw (the msys2 archives, SDL2,
         # winpthreads); without CC the compiler finds the runner's
@@ -135,19 +138,24 @@ jobs:
           cp bin/chessclub-windows-amd64.exe bundle/
           ldd bin/chessclub-windows-amd64.exe 2>/dev/null | awk '/mingw64/ {print $3}' | while read -r dll; do cp "$dll" bundle/ 2>/dev/null || true; done
           ls bundle
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: chessclub-windows-amd64
           path: bundle/
           if-no-files-found: ignore
 
-  # A tag v* turns the artifacts of this push into a release.
+  # A tag v* turns the artifacts of this push into a release. Windows is
+  # excluded: on a tag push it is skipped (and releases never carry a
+  # half-working experimental binary).
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, macos, windows]
+    needs: [linux, macos]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -156,4 +164,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -la dist
-          gh release create "${{ github.ref_name }}" dist/* --title "${{ github.ref_name }}" --generate-notes
+          if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
+            gh release upload "${{ github.ref_name }}" dist/* --clobber
+          else
+            gh release create "${{ github.ref_name }}" dist/* --title "${{ github.ref_name }}" --generate-notes
+          fi

@@ -186,13 +186,18 @@ bundled Staunty go in `~/.config/chessclub/pieces/<name>/`.
 ```
 make          # build, libchess perft, specs
 make spec     # crystal spec
-make lint     # ameba
+make lint     # ameba (locked bin/ameba, no edits)
+make lint-fix # ameba --fix (autocorrect in place)
 make test-c   # the libchess perft test
 ```
 
-Every push builds binaries on GitHub Actions — a static musl Linux
+Pull requests and pushes to `main` run CI (ameba, specs on musl and
+glibc, libchess perft, and full `shards build`). Every push also builds
+binaries on GitHub Actions — a static musl Linux
 build and a macOS one — as workflow artifacts; pushing a `v*` tag
-publishes them as a release. The account's plan has no arm runners,
+publishes them as a release (re-running a tag release overwrites the
+existing release's assets). The experimental Windows build can be run
+manually from the Binaries workflow (`workflow_dispatch`). The account's plan has no arm runners,
 so the Linux arm64 build is local: `tools/build-arm64.sh` compiles it
 in an emulated Alpine container (slow but one-shot; needs docker with
 `tonistiigi/binfmt --install arm64`) and drops it in `bin/`.

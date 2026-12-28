@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: "1.22.1"
+      - name: Cache shards
+        uses: actions/cache@v6
+        with:
+          path: lib
+          key: ${{ runner.os }}-shards-${{ hashFiles('shard.lock') }}
+          restore-keys: ${{ runner.os }}-shards-
+      - name: Install shards
+        run: shards install --frozen
+      - name: Ameba
+        run: |
+          make bin/ameba
+          ./bin/ameba --format github-actions
+
+  linux-glibc:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: Libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++ make libx11-dev libxcb1-dev libxau-dev libxdmcp-dev
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: "1.22.1"
+      - name: Cache shards
+        uses: actions/cache@v6
+        with:
+          path: lib
+          key: ${{ runner.os }}-shards-${{ hashFiles('shard.lock') }}
+          restore-keys: ${{ runner.os }}-shards-
+      - name: Install shards
+        run: shards install --frozen
+      - name: libchess perft
+        run: make test-c
+      - name: Specs
+        run: crystal spec
+      - name: Build all targets (chessclub, proxy, ameba)
+        run: shards build
