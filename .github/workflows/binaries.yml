@@ -22,9 +22,13 @@ jobs:
         # Alpine ships no static Xau, so that one little library is
         # built from source into the linker's path.
         run: |
-          apk add --no-cache g++ meson ninja xorgproto \
+          apk add --no-cache g++ meson ninja curl xorgproto \
             libx11-dev libx11-static libxcb-dev libxcb-static libxdmcp-dev
-          wget -qO- https://www.x.org/releases/individual/lib/libXau-1.0.12.tar.gz | tar xz
+          # x.org's FTP mirror occasionally stalls for 2 minutes; retry.
+          curl --retry 5 --retry-all-errors --retry-delay 3 --max-time 60 \
+            -fsSL -o libXau.tar.gz \
+            https://www.x.org/releases/individual/lib/libXau-1.0.12.tar.gz
+          tar xzf libXau.tar.gz
           cd libXau-1.0.12
           meson setup build -Ddefault_library=both >/dev/null
           ninja -C build >/dev/null
@@ -52,7 +56,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-latest
+          # Pinned explicitly rather than macos-latest: arm64 runner
+          # acquisition on the latest pointer pool has starved for 15 min
+          # at a time (GitHub cancels unacquired jobs as failure).
+          - runner: macos-15
             arch: arm64
     runs-on: ${{ matrix.runner }}
     env:

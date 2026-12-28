@@ -185,10 +185,15 @@ module Chessclub
       # An engine nobody closed leaves the pump blocked in a read
       # forever, and the process aborts on the way out.
       at_exit { close }
-      send("uci")
-      send("setoption name Threads value #{threads}")
-      send("setoption name MultiPV value #{multipv}")
-      send("isready")
+      begin
+        send("uci")
+        send("setoption name Threads value #{threads}")
+        send("setoption name MultiPV value #{multipv}")
+        send("isready")
+      rescue ex
+        close
+        raise ex
+      end
     end
 
     # Starts rating `fen`, searching `depth` plies deep. A second ask
@@ -239,7 +244,7 @@ module Chessclub
       @closed.set(true)
       begin
         send("quit")
-      rescue IO::Error
+      rescue IO::Error | Error
         # Already gone: the pipe broke on the way out.
       end
       wait_for_exit(2.seconds)
@@ -258,9 +263,14 @@ module Chessclub
       end
     end
 
+    # Writes one UCI command; a pipe the engine has stopped reading is
+    # reported as Engine::Error like every other engine failure, never
+    # as a raw IO::Error (which callers' `rescue Engine::Error` misses).
     private def send(command : String) : Nil
       @input << command << '\n'
       @input.flush
+    rescue IO::Error
+      raise Error.new("the engine stopped (#{@path})")
     end
 
     # The engine's output arrives through a pump fiber: a plain read on

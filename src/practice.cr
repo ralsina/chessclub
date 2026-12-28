@@ -358,6 +358,9 @@ module Chessclub
       @bar_pending = false
       @thinking = true
       engine.evaluate(@game.position.fen, depth_for(engine))
+    rescue ex : Engine::Error
+      @thinking = false
+      @over = ex.message
     end
 
     # One pump of the engine's turn: the frame calls it while the

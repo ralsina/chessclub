@@ -231,6 +231,15 @@ module Chessclub
     it "names a missing engine" do
       expect_raises(Engine::Error, /cannot run/) { Engine.new("/nowhere/at/all") }
     end
+
+    it "raises Engine::Error, never a pipe IO::Error, when the engine exits" do
+      engine = Engine.new("sh -c 'sleep 0.1'", multipv: 1)
+      sleep 200.milliseconds
+      expect_raises(Engine::Error) do
+        engine.evaluate("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", 8)
+      end
+      engine.close
+    end
   end
 
   describe Analyst do
