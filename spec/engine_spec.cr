@@ -135,18 +135,21 @@ module Chessclub
       Accuracy.win_percent(Score.mate(-3), Side::White).should eq(0.0)
     end
 
-    it "scores a crushing blunder near nothing, and steady play 100" do
+    it "scores moves on Lichess's published per-move accuracy curve" do
       # A move that costs nothing scores exactly 100 — the formula's anchor.
       Accuracy.move(Score.new(0), Score.new(0), Side::White).should eq(100.0)
-      # +2.0 dropped to -3.0: five pawns and most of the win gone.
-      Accuracy.move(Score.new(200), Score.new(-300), Side::White).should be_close(0.8, 0.2)
-      # This curve penalises a single lost pawn steeply (~35 accuracy).
-      Accuracy.move(Score.new(0), Score.new(-100), Side::White).should be_close(35.0, 0.5)
+      # Lichess reference values:
+      # - one pawn lost from equality (Win% 50.0 -> 40.9) is ~66;
+      # - +2.0 to -3.0 (Win% 67.6 -> 24.9) is ~12.9;
+      # - a small 0.2 pawn slip (Win% 50.0 -> 48.2) is ~92.
+      Accuracy.move(Score.new(0), Score.new(-100), Side::White).should be_close(66.24, 0.01)
+      Accuracy.move(Score.new(200), Score.new(-300), Side::White).should be_close(12.88, 0.01)
+      Accuracy.move(Score.new(0), Score.new(-20), Side::White).should be_close(92.06, 0.01)
       # Delivering the announced mate is not punished. (A delivered mate
       # is white-centric positive: the side to move — Black — is mated.)
       Accuracy.move(Score.mate(2), Score.new(10_000, 0), Side::White).should eq(100.0)
-      # Missing a mate in one, down to a dead-even position, is near-worst.
-      Accuracy.move(Score.mate(1), Score.new(0), Side::White).should be < 10.0
+      # Missing a mate in one (Win% ~100 -> 50) scores ~8.5.
+      Accuracy.move(Score.mate(1), Score.new(0), Side::White).should be_close(8.53, 0.01)
       # An improving move cannot score over 100.
       Accuracy.move(Score.new(-300), Score.new(300), Side::White).should eq(100.0)
     end
@@ -163,9 +166,9 @@ module Chessclub
 
       totals.white.should eq(100.0) # e4 lost nothing
       black = totals.black || raise "black moved in this game"
-      # 1...e5 followed by a position worth -5.0: the game was given
-      # away, and the curve says so.
-      black.should be < 5.0
+      # 1...e5 followed by a position worth +5.0 for White: Black's Win%
+      # falls from 47.24% to 13.69% (a 33.55-point drop scoring ~20.8).
+      black.should be_close(20.78, 0.01)
 
       # Not all of the positions are judged yet: no score is claimed.
       Accuracy.game(judgements, 3).should be_nil

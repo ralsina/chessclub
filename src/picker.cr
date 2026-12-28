@@ -70,8 +70,19 @@ module Chessclub
     @depth : Int32
     # What is known about each game, in the list's own order.
     @facts : Array(Facts) = [] of Facts
-    # Recomputed facts after a depth change, taken in on the next frame.
-    @recomputed_facts : Array(Facts)? = nil
+    # Depth the displayed facts were computed at (-1 until computed).
+    @facts_depth : Int32 = -1
+    # Computed facts carry the depth and game list they were built from,
+    # so take_in never applies facts from an older depth or game list.
+    @loaded_facts_depth : Int32 = -1
+    @computed_facts : Array(Facts)? = nil
+    @computed_depth : Int32 = -1
+    @computed_for : Array(Summary)? = nil
+    @computing_job : Int32? = nil
+    @computing_depth : Int32 = -1
+    @computing_for : Array(Summary)? = nil
+    @job_seq : Int32 = 0
+    @fetch_seq : Int32 = 0
     # Where the list starts, as laid out last frame.
     @list_top : Int32 = FIRST_TOP
     # Each game's end-position board, by its canvas id.
@@ -112,19 +123,15 @@ module Chessclub
     end
 
     # Applies a settings change to piece set and depth without re-fetching
-    # games from the site; card verdict facts are recomputed from cached
-    # verdicts in the background when the depth changed.
+    # games from the site; take_in recomputes card facts at the new depth
+    # from cached verdicts and never displays facts computed at an old depth.
     def update_context(pieces : PieceSet, depth : Int32) : Nil
       depth_changed = depth != @depth
       @pieces = pieces
       @depth = depth
       @mark = PieceMark.new(pieces, Piece.from_fen('N'))
-      return unless depth_changed
-
-      games = @games || return
-      @worker.spawn do
-        facts = games.map { |game| Facts.of(game, @user, @fingerprints, depth) }
-        @lock.synchronize { @recomputed_facts = facts }
+      if depth_changed
+        @lock.synchronize { @facts = [] of Facts }
       end
     end
 
@@ -169,18 +176,31 @@ module Chessclub
 
       @games = nil
       @failed = nil
-      @lock.synchronize do
+      user = @user
+      source = @source
+      fetch_seq = @lock.synchronize do
+        @fetch_seq += 1
         @loaded = nil
+        @computed_facts = nil
+        @computing_job = nil
         @failed_pending = nil
+        @fetch_seq
       end
       @worker.spawn do
-        games = @source == "lichess" ? Lichess.latest(@user) : Chesscom.latest(@user)
-        # What each game holds, read off-screen so the list can show it
-        # from its first frame.
-        facts = games.map { |game| Facts.of(game, @user, @fingerprints, @depth) }
-        @lock.synchronize { @loaded = games; @loaded_facts = facts }
+        games = source == "lichess" ? Lichess.latest(user) : Chesscom.latest(user)
+        # Snapshot the depth once so a settings save mid-map can never
+        # produce a card list mixing two depths.
+        fetch_depth = @depth
+        facts = games.map { |game| Facts.of(game, user, @fingerprints, fetch_depth) }
+        @lock.synchronize do
+          if @fetch_seq == fetch_seq
+            @loaded = games
+            @loaded_facts = facts
+            @loaded_facts_depth = fetch_depth
+          end
+        end
       rescue ex : Exception
-        @lock.synchronize { @failed_pending = ex.message }
+        @lock.synchronize { @failed_pending = ex.message if @fetch_seq == fetch_seq }
       end
     end
 
@@ -212,21 +232,62 @@ module Chessclub
       !@user.empty? && @games.nil? && @failed.nil?
     end
 
-    # Takes in whatever the fetch finished with.
+    # Takes in whatever the fetch finished with, and keeps card facts at
+    # the current @depth: facts computed at another depth are never shown.
     private def take_in : Nil
       @lock.synchronize do
         if games = @loaded
           @games = games
-          @facts = @loaded_facts
+          if @loaded_facts_depth == @depth
+            @facts = @loaded_facts
+            @facts_depth = @loaded_facts_depth
+          else
+            @facts = [] of Facts
+            @facts_depth = -1
+          end
           @loaded = nil
         end
-        if recomputed = @recomputed_facts
-          @facts = recomputed
-          @recomputed_facts = nil
+        if (computed = @computed_facts) && @computed_depth == @depth && @computed_for == @games
+          @facts = computed
+          @facts_depth = @computed_depth
+          @computed_facts = nil
         end
         if failed = @failed_pending
           @failed = failed
           @failed_pending = nil
+        end
+      end
+      if (known = @games) && !known.empty? && @facts_depth != @depth
+        ensure_facts(known)
+      end
+    end
+
+    # Computes card facts on the worker for `games` at one captured depth,
+    # deduplicating an in-flight job for the same (games, depth). Only the
+    # latest job for the latest settings may store its result.
+    private def ensure_facts(games : Array(Summary)) : Nil
+      depth = @depth
+      user = @user
+      job_id = @lock.synchronize do
+        next if @computing_job && @computing_depth == depth && @computing_for == games
+
+        @job_seq += 1
+        @computing_job = @job_seq
+        @computing_depth = depth
+        @computing_for = games
+        @job_seq
+      end
+      return unless job_id
+
+      @worker.spawn do
+        facts = games.map { |game| Facts.of(game, user, @fingerprints, depth) }
+        @lock.synchronize do
+          if @computing_job == job_id
+            @computed_facts = facts
+            @computed_depth = depth
+            @computed_for = games
+            @computing_job = nil
+          end
         end
       end
     end

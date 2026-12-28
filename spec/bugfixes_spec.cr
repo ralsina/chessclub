@@ -1,4 +1,5 @@
 require "spec"
+require "file_utils"
 require "../src/chessclub"
 
 module Chessclub
@@ -155,10 +156,6 @@ module Chessclub
       @pieces.name
     end
 
-    def test_pending_facts? : Bool
-      !@recomputed_facts.nil?
-    end
-
     def test_facts_count : Int32
       @facts.size
     end
@@ -263,6 +260,117 @@ module Chessclub
         sleep 2.milliseconds
       end
       p.test_facts_count.should eq(game_summaries.size)
+    end
+  end
+end
+
+module Chessclub
+  class Picker
+    def test_seed_pending_load(user : String, games : Array(Summary), loaded : Array(Summary),
+                               loaded_facts : Array(Facts), loaded_depth : Int32, depth : Int32) : Nil
+      @user = user
+      @games = nil
+      @loaded = loaded
+      @loaded_facts = loaded_facts
+      @loaded_facts_depth = loaded_depth
+      @depth = depth
+      @facts_depth = depth
+      @computed_facts = nil
+      @computing_job = nil
+    end
+
+    def test_facts_depth : Int32
+      @facts_depth
+    end
+
+    def test_facts_list : Array(Facts)
+      @facts
+    end
+
+    def test_expected_facts(depth : Int32) : Array(Facts)
+      games = @games || return [] of Facts
+      games.map { |game| Facts.of(game, @user, @fingerprints, depth) }
+    end
+  end
+
+  describe "picker depth handoff and lock ownership regressions" do
+    it "never serves pending depth-8 card facts after saving depth 14 (#44)" do
+      summary = Summary.new("https://example.test/1", "ralsina", "Opp", "win", "loss", "blitz", true,
+        1_769_000_000_i64, "1. e4 e5 2. Nf3 Nc6 1-0")
+      old_facts = [Facts.new(Position::START, 3, nil, 11.0, 4)]
+      bundled = PieceSet.open(PieceSet::BUNDLED)
+      picker = Picker.new("", "chesscom", bundled, 8, "faile")
+      picker.test_seed_pending_load("ralsina", [summary], [summary], old_facts, 8, 8)
+
+      # Settings saved depth 14 while the fetch result is still pending in @loaded.
+      picker.update_context(bundled, 14)
+      deadline = Time.instant + 5.seconds
+      while picker.test_facts_depth != 14 && Time.instant < deadline
+        picker.test_take_in
+        sleep 5.milliseconds
+      end
+      picker.test_facts_depth.should eq(14)
+      picker.test_facts_list.should eq(picker.test_expected_facts(14))
+      picker.test_facts_list.should_not eq(old_facts)
+    end
+
+    it "settles facts on the last depth after two rapid depth saves (#44)" do
+      summary = Summary.new("https://example.test/2", "ralsina", "Opp", "win", "loss", "blitz", true,
+        1_769_000_000_i64, "1. d4 d5 1-0")
+      bundled = PieceSet.open(PieceSet::BUNDLED)
+      picker = Picker.new("", "chesscom", bundled, 8, "faile")
+      picker.test_seed_pending_load("ralsina", [] of Summary, [summary], [] of Facts, 8, 8)
+
+      picker.update_context(bundled, 12)
+      picker.update_context(bundled, 14)
+      deadline = Time.instant + 5.seconds
+      while picker.test_facts_depth != 14 && Time.instant < deadline
+        picker.test_take_in
+        sleep 5.milliseconds
+      end
+      picker.test_facts_depth.should eq(14)
+      picker.test_facts_list.should eq(picker.test_expected_facts(14))
+    end
+
+    it "a killed waiter never deletes a live build lock, and a dead owner's lock is reaped (#42)" do
+      dir = File.join(Dir.tempdir, "libchess_lock_spec_#{Process.pid}_#{rand(99999)}")
+      Process.run("cp", ["-R", File.expand_path("../ext/libchess", __DIR__), dir],
+        output: Process::Redirect::Close, error: Process::Redirect::Close).success?.should be_true
+      # Fake C++ compiler so build.sh runs its lock + archive + stamp path in milliseconds.
+      fake_cxx = File.join(dir, "fake_cxx.sh")
+      File.write(fake_cxx, "#!/bin/sh\nfor last do :; done\ntouch \"$last\"\n")
+      Process.run("chmod", ["+x", fake_cxx])
+      env = {"CXX" => fake_cxx}
+
+      begin
+        Process.run("sh", [File.join(dir, "build.sh")], env: env,
+          output: Process::Redirect::Close, error: Process::Redirect::Close).success?.should be_true
+
+        holder = Process.new("sleep", ["20"])
+        lockdir = File.join(dir, ".build.lock")
+        Dir.mkdir(lockdir)
+        File.write(File.join(lockdir, "pid"), holder.pid.to_s)
+        File.write(File.join(lockdir, "token"), "holder-token")
+
+        waiter = Process.new("sh", [File.join(dir, "build.sh")], env: env,
+          input: Process::Redirect::Close, output: Process::Redirect::Close, error: Process::Redirect::Close)
+        sleep 300.milliseconds
+        waiter.signal(Signal::TERM)
+        status = waiter.wait
+        status.success?.should be_false
+        File.file?(File.join(lockdir, "pid")).should be_true
+        File.read(File.join(lockdir, "pid")).strip.should eq(holder.pid.to_s)
+        holder.terminated?.should be_false
+
+        # Once the real owner dies, build.sh reaps the stale lock and succeeds.
+        holder.signal(Signal::KILL)
+        holder.wait
+        Process.run("sh", [File.join(dir, "build.sh")], env: env,
+          output: Process::Redirect::Close, error: Process::Redirect::Close).success?.should be_true
+        Dir.exists?(lockdir).should be_false
+      ensure
+        FileUtils.rm_rf(dir)
+      end
     end
   end
 end

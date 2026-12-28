@@ -23,7 +23,9 @@ module Chessclub
     # relay's rules changed, so every cached answer is stale.
     # 10: the coach is handed the moments that decided the game, with
     # their grades, so the advice rests on them.
-    VERSION = 10
+    # 11: per-move accuracy switched to Lichess's published curve, so
+    # cached answers quoting the old accuracy are stale.
+    VERSION = 11
 
     record Cached, summary : String, comments : Hash(Int32, String)
 
@@ -155,7 +157,8 @@ module Chessclub
       # to them.
       # 4: the phases' accuracy averages come from the refitted curve.
       # 5: the relay's rules changed, so the digests' answers are stale.
-      VERSION = 5
+      # 6: accuracy switched to Lichess's published per-move curve.
+      VERSION = 6
 
       def self.dir : String
         File.join(AnalysisCache.dir, "trends")

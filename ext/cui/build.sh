@@ -7,28 +7,59 @@
 set -eu
 cd "$(dirname "$0")"
 
-# See ext/libchess/build.sh: compile-time scripts can run concurrently
-# when two builds overlap, so serialize them and replace artifacts by rename.
+# Two compiles at once (parallel sessions, editor builds) must not share
+# stamp or archive files. mkdir is atomic on POSIX. Only the process that
+# owns a lock (matching token) ever removes $lockdir itself; stale reapers
+# only remove the directory after moving it aside and re-checking its PID.
 lockdir=".build.lock"
+have_lock=0
+token="$$.$(date +%s)"
 stamp_new="libcui.backend.new.$$"
 tmp_a="libcui.a.tmp.$$"
 tmp_o="libcui.o.$$"
 cleanup() {
-  rm -f "$stamp_new" "$tmp_a" "$tmp_o"
-  rm -rf "$lockdir"
+  rm -f "$stamp_new" "$tmp_a" "$tmp_o" 2>/dev/null || true
+  if [ "${have_lock:-0}" = 1 ]; then
+    if [ "$(cat "$lockdir/token" 2>/dev/null || true)" = "$token" ]; then
+      rm -rf "$lockdir" 2>/dev/null || true
+    fi
+  fi
 }
 trap cleanup 0
 trap 'exit 1' INT TERM HUP
 
 waited=0
+nopid_rounds=0
 while ! mkdir "$lockdir" 2>/dev/null; do
   pid=""
   if [ -f "$lockdir/pid" ]; then
     pid=$(cat "$lockdir/pid" 2>/dev/null || true)
   fi
-  if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
-    if mv "$lockdir" "$lockdir.stale.$$" 2>/dev/null; then
-      rm -rf "$lockdir.stale.$$"
+  stale=0
+  if [ -n "$pid" ]; then
+    nopid_rounds=0
+    if ! kill -0 "$pid" 2>/dev/null; then
+      stale=1
+    fi
+  else
+    nopid_rounds=$((nopid_rounds + 1))
+    if [ "$nopid_rounds" -gt 25 ]; then
+      stale=1
+    fi
+  fi
+  if [ "$stale" = 1 ]; then
+    aside="$lockdir.stale.$$"
+    if mv "$lockdir" "$aside" 2>/dev/null; then
+      moved_pid=$(cat "$aside/pid" 2>/dev/null || true)
+      if [ "$moved_pid" = "$pid" ]; then
+        rm -rf "$aside" 2>/dev/null || true
+      else
+        # Not the lock we inspected: put it back if the path is still free,
+        # and never delete a lock that may belong to someone else.
+        if [ ! -e "$lockdir" ]; then
+          mv "$aside" "$lockdir" 2>/dev/null || true
+        fi
+      fi
     fi
     continue
   fi
@@ -39,8 +70,9 @@ while ! mkdir "$lockdir" 2>/dev/null; do
     exit 1
   fi
 done
+have_lock=1
 printf '%s\n' "$$" > "$lockdir/pid"
-
+printf '%s\n' "$token" > "$lockdir/token"
 backend=${CUI_BACKEND:-x11}
 stamp=libcui.backend
 

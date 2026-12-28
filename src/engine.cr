@@ -538,11 +538,14 @@ module Chessclub
   end
 
   # Turns the engine's ratings of a game's positions into a judgement of
-  # each of its moves, on chess.com's scale: buckets by expected points
-  # lost (Best 0, Excellent 0.02, Good 0.05, Inaccuracy 0.10, Mistake
-  # 0.20, Blunder past that), with the rule-based grades on top — Great
-  # for the only good move or a decisive swing, Brilliant for a good
-  # piece sacrifice, Miss for failing to punish a winning position.
+  # each of its moves, on chess.com's published Expected Points bands:
+  # Best 0, Excellent 0.02, Good 0.05, Inaccuracy 0.10, Mistake 0.20,
+  # Blunder past that — measured on `Score#expected`, a rating-free Elo
+  # logistic proxy (chess.com's own Expected Points curve is private and
+  # rating-dependent). With the rule-based grades on top — Great for the
+  # only good move or a decisive swing, Brilliant for a good piece
+  # sacrifice, Miss for failing to keep a winning position. Accuracy is
+  # measured separately in `Accuracy` on Lichess's Win% model.
   module Review
     # The buckets, as expected points lost.
     EXCELLENT  = 0.02
@@ -667,30 +670,23 @@ module Chessclub
     end
   end
 
-  # The accuracy score chess.com shows for a reviewed game, as the
-  # community has reverse-engineered it: a move's accuracy falls off
-  # exponentially with the drop it causes in the mover's chance of
-  # winning — read off a logistic of the evaluation — and a game's
-  # accuracy is the mean of its moves'. Chess.com's own model is private;
-  # this is Chessclub's own measure — fitted to four games of one player
-  # (RMSE 6.7, worst error 16 points below), not a close copy of theirs.
+  # Move and game accuracy on Lichess's published Win% model
+  # (https://lichess.org/page/accuracy): Win% comes from a logistic
+  # calibrated by Lichess on real game outcomes, and a move's accuracy
+  # decays exponentially with the Win% it loses. Lichess's exact game
+  # aggregation is a volatility-weighted / harmonic blend; Chessclub
+  # averages per-move accuracies for game, colour and phase scores so
+  # phase and colour subsets use the same aggregation as the game.
+  #
+  # Labels in `Review` deliberately do NOT use this curve: they follow
+  # chess.com's Expected Points bands on `Score#expected` (an Elo logistic),
+  # and chess.com's own accuracy (CAPS2) is private. Two named models, not
+  # two curves pretending to be one.
   module Accuracy
-    CURVE = 0.00368208 # the logistic's slope, in inverse centipawns
-
-    # What a move's cost is made of: material thrown away, and win
-    # chance thrown away. Chess.com has never published its own formula,
-    # so these constants were fitted instead to the accuracy it reported
-    # for eight colours of four of the player's games on 2026-12-26
-    # (root-mean-square 6.7 points, worst 16): the measure stays our own,
-    # but it lands in the same range as theirs. Material is the term
-    # win chance cannot be: once a position is lost the probability has
-    # nowhere left to fall, and a player who keeps giving pieces would
-    # otherwise keep scoring well.
-    PAWN_WEIGHT = 0.05
-    PAWN_POWER  =  0.7
-    WIN_WEIGHT  = 0.11
-    # A mate is worth this much material, so no single move can cost more.
-    CAP_PAWNS = 20.0
+    CURVE      = 0.00368208 # Lichess Win% logistic slope, in inverse centipawns
+    ACC_SCALE  =   103.1668 # published per-move accuracy curve constants
+    ACC_DECAY  =    0.04354
+    ACC_OFFSET =     3.1669
 
     # Each side's accuracy over the whole game; a side that did not move
     # at all (or whose moves are not all judged) has none.
@@ -706,20 +702,16 @@ module Chessclub
       100.0 / (1.0 + Math.exp(-CURVE * score.centipawns))
     end
 
-    # One move's accuracy: an exponential of how much win chance it
-    # threw away — steady play hovers near 100, a blunder crashes
-    # toward single digits, and a move that improves the position
-    # cannot score above 100.
+    # One move's accuracy on Lichess's published per-move curve:
+    #   103.1668 * exp(-0.04354 * (Win% before - Win% after)) - 3.1669
+    # A move that loses no winning chance scores 100; the curve clamps
+    # to 0..100. Dropping one pawn from equality (~9.1 Win% points) is
+    # about 66; missing a mate in one (~50 points) is about 8.5.
     def self.move(before : Score, after : Score, mover : Side) : Float64
-      # Whose view the cost is measured from, and how much each effect
-      # of the move took.
-      lost = (before.for(mover).pawns - after.for(mover).pawns).clamp(0.0, CAP_PAWNS)
-      drop = win_percent(before, mover) - win_percent(after, mover)
-      drop = drop.clamp(0.0, 100.0)
-      return 100.0 if lost <= 0.0 && drop <= 0.0
+      drop = (win_percent(before, mover) - win_percent(after, mover)).clamp(0.0, 100.0)
+      return 100.0 if drop <= 0.0
 
-      cost = PAWN_WEIGHT * (lost**PAWN_POWER) + WIN_WEIGHT * drop
-      (100.0 * Math.exp(-cost)).clamp(0.0, 100.0)
+      (ACC_SCALE * Math.exp(-ACC_DECAY * drop) - ACC_OFFSET).clamp(0.0, 100.0)
     end
 
     # Both sides' accuracy over a game once every one of its moves is

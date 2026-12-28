@@ -24,10 +24,14 @@ one window. The layout follows the window, from wide to tall-and-narrow:
   faile), so a review works with nothing installed at all — weaker and
   slower than Stockfish, giving approximate verdicts and grades rather
   than identical ones.
-- **chess.com-style grading** — every move classified from Stockfish's
-  expected points (Brilliant, Great, Best, Excellent, Good, Miss, Inaccuracy,
-  Mistake, Blunder) with the marks on the scoresheet, plus the per-player
-  accuracy percentage once the review is done.
+- **Grading and accuracy, two named models** — move labels follow
+  chess.com's published Expected Points loss bands (Brilliant, Great, Best,
+  Excellent, Good, Miss, Inaccuracy, Mistake, Blunder — using a rating-free
+  Elo expected-points logistic, since chess.com's own curve is private and
+  rating-dependent) with the marks on the scoresheet. Per-move accuracy uses
+  Lichess's published Win% logistic and published accuracy curve, averaged
+  per player (and by colour and phase in Trends); chess.com's own accuracy
+  (CAPS2) is a different, private model.
 - **A cache that warms itself** — while the games list is open, the app
   quietly judges the latest 10 games in the background (paused whenever
   a review or the trends view needs the engine), so opening any of them
