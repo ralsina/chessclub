@@ -1,0 +1,167 @@
+require "spec"
+require "../src/chessclub"
+
+module Chessclub
+  class Window
+    def test_set_verdicts(verdicts : Hash(Int32, Verdict)) : Nil
+      @verdicts = verdicts
+    end
+
+    def test_open_branch(game : Game, branch : Game, at : Int32, eval : Evaluation?, eval_key : String?) : Nil
+      @game = game
+      @branch = branch
+      @branch_at = at
+      @branch_eval = eval
+      @branch_eval_key = eval_key
+      @board_state_cache = nil
+    end
+
+    def test_active_score : Score?
+      active_score(board_state)
+    end
+
+    def test_captured_material : {Array(Kind), Array(Kind), Int32}
+      update_captured
+      {@captured_w.kinds, @captured_b.kinds, @material_lead}
+    end
+  end
+
+  module BoardStateSpecHelpers
+    def self.play_uci(game : Game, *ucis : String) : Nil
+      ucis.each do |uci|
+        move = game.position.from_uci(uci) || raise "illegal uci #{uci}"
+        game.play(move).should_not be_nil
+      end
+    end
+  end
+
+  describe BoardState do
+    it "summarizes the main line cursor from one replay" do
+      game = Game.load("1. e4 d5 2. exd5 Qxd5 *")
+      game.goto(3)
+      state = BoardState.of(game)
+      state.in_branch?.should be_false
+      state.ply.should eq(3)
+      state.line_size.should eq(4)
+      state.game_ply.should eq(3)
+      state.branch_start_ply.should be_nil
+      state.last_mover.should eq(Side::White)
+      state.side_to_move.should eq(Side::Black)
+      state.move_number.should eq(2)
+      state.last_move_san.should eq("exd5")
+      state.line_moves.should eq(["e4", "d5", "exd5"])
+      state.branch_moves.should be_empty
+      state.captured_by_white.should eq([Kind::Pawn])
+      state.captured_by_black.should be_empty
+      state.material_lead.should eq(1)
+      state.position_key.should eq(BoardState.position_key(game.position.fen))
+
+      game.to_end
+      end_state = BoardState.of(game)
+      end_state.material_lead.should eq(0)
+      end_state.last_mover.should eq(Side::Black)
+    end
+
+    it "summarizes the what-if branch line instead of the game's continuation" do
+      game = Game.load("1. e4 d5 2. exd5 Qxd5 *")
+      game.goto(2)
+      branch = Game.new(start_fen: game.position.fen)
+      BoardStateSpecHelpers.play_uci(branch, "g1f3", "d5e4")
+
+      state = BoardState.of(game, branch, 2)
+      state.in_branch?.should be_true
+      state.branch_start_ply.should eq(2)
+      state.game_ply.should eq(2)
+      state.ply.should eq(2)
+      state.line_size.should eq(2)
+      state.last_mover.should eq(Side::Black)
+      state.side_to_move.should eq(Side::White)
+      state.move_number.should eq(2)
+      state.last_move_san.should eq("dxe4")
+      state.line_moves.should eq(["e4", "d5", "Nf3", "dxe4"])
+      state.branch_moves.should eq(["Nf3", "dxe4"])
+      state.captured_by_white.should be_empty
+      state.captured_by_black.should eq([Kind::Pawn])
+      state.material_lead.should eq(-1)
+      state.position_key.should eq(BoardState.position_key(branch.position.fen))
+
+      # Stepping back along the branch updates cursor and material together.
+      branch.back
+      back = BoardState.of(game, branch, 2)
+      back.ply.should eq(1)
+      back.last_move_san.should eq("Nf3")
+      back.last_mover.should eq(Side::White)
+      back.material_lead.should eq(0)
+      back.captured_by_black.should be_empty
+      back.branch_moves.should eq(["Nf3"])
+      back.line_moves.should eq(["e4", "d5", "Nf3"])
+    end
+
+    it "attributes moves and move numbers from a Black-to-move FEN" do
+      pgn = %([FEN "4k3/8/8/3p4/4P3/8/8/4K3 b - - 0 7"]\n[SetUp "1"]\n\n1... dxe4 *)
+      game = Game.load(pgn)
+      game.to_end
+      state = BoardState.of(game)
+      state.move_number.should eq(7)
+      state.last_mover.should eq(Side::Black)
+      state.side_to_move.should eq(Side::White)
+      state.last_move_san.should eq("dxe4")
+      state.captured_by_black.should eq([Kind::Pawn])
+      state.material_lead.should eq(-1)
+    end
+
+    it "keys positions by placement, side to move, castling and ep, not move counters" do
+      a = "8/8/8/8/8/8/4K3/4k3 w - - 0 1"
+      b = "8/8/8/8/8/8/4K3/4k3 w - - 37 42"
+      BoardState.position_key(a).should eq(BoardState.position_key(b))
+      BoardState.position_key(a).should_not eq(BoardState.position_key(a.sub(" w ", " b ")))
+    end
+  end
+
+  describe "Window BoardState integration" do
+    it "keeps the eval bar, score badge and captured material off stale positions on a what-if" do
+      game = Game.load("1. e4 d5 2. exd5 Qxd5 *")
+      game.goto(2)
+      verdicts = (0..game.size).to_h do |ply|
+        {ply, Verdict.new(ply, Score.new(100 + ply), nil, nil, [] of Line)}
+      end
+
+      window = Window.new(game, PieceSet.open(PieceSet::BUNDLED), 0, nil, engine: "faile")
+      begin
+        window.test_set_verdicts(verdicts)
+        window.test_active_score.should eq(Score.new(102))
+
+        branch = Game.new(start_fen: game.position.fen)
+        BoardStateSpecHelpers.play_uci(branch, "e4d5")
+
+        # At the fork origin (branch ply 0, game cursor still at the fork)
+        # the game's verdict belongs to this exact FEN, so it shows.
+        origin = Game.new(start_fen: game.position.fen)
+        window.test_open_branch(game, origin, 2, nil, nil)
+        window.test_active_score.should eq(Score.new(102))
+        window.test_captured_material.should eq({[] of Kind, [] of Kind, 0})
+
+        # One move into the branch, nothing from the main game leaks in —
+        # and neither does a stale eval from another position (wrong key).
+        stale = Evaluation.new(Score.new(-777), [Line.new("d8d5", [] of String, Score.new(-777), 8)])
+        window.test_open_branch(game, branch, 2, stale, "some-other-position-key")
+        window.test_active_score.should be_nil
+        window.test_captured_material.should eq({[Kind::Pawn], [] of Kind, 1})
+
+        # A matching what-if evaluation drives the score.
+        fresh = Evaluation.new(Score.new(250), [] of Line)
+        branch_key = BoardState.position_key(branch.position.fen)
+        window.test_open_branch(game, branch, 2, fresh, branch_key)
+        window.test_active_score.should eq(Score.new(250))
+
+        # Playing another move on the branch makes that eval stale again.
+        BoardStateSpecHelpers.play_uci(branch, "d8d5")
+        window.test_open_branch(game, branch, 2, fresh, branch_key)
+        window.test_active_score.should be_nil
+        window.test_captured_material.should eq({[Kind::Pawn], [Kind::Pawn], 0})
+      ensure
+        window.close
+      end
+    end
+  end
+end

@@ -1,6 +1,7 @@
 require "docopt"
 require "docopt/config"
 require "./board"
+require "./board_state"
 require "./game"
 require "./openings"
 require "./cache"
@@ -884,6 +885,12 @@ module Chessclub
     # Which engine the player asked for: auto, stockfish or faile.
     @engine_preference : String = "auto"
     @branch_eval : Evaluation? = nil
+    # Position key (first four FEN fields) the branch evaluation belongs
+    # to: an evaluation from another position is never shown or arrowed.
+    @branch_eval_key : String? = nil
+    @branch_eval_requested_key : String? = nil
+    # One BoardState per frame, shared by board, bars, badges and arrows.
+    @board_state_cache : BoardState? = nil
     # Where the what-if board was last drawn, for its glide.
     @shown_branch_ply : Int32 = -1
     @engine : EngineBase? = nil
@@ -1045,6 +1052,7 @@ module Chessclub
     end
 
     def frame(screen : Cui::Frame) : Symbol
+      @board_state_cache = nil
       Fonts.install_once(screen)
       viewport = screen.viewport_size
       @layout = Layout.of(viewport.x.to_i, viewport.y.to_i)
@@ -1091,7 +1099,7 @@ module Chessclub
       else
         @shown_branch_ply = -1
       end
-      @eval_bar.show(@branch_eval.try(&.score) || verdict.try &.score)
+      @eval_bar.show(active_score(board_state))
 
       screen.column(pad: 0, gap: 0) do
         back = draw_header(screen)
@@ -1260,26 +1268,10 @@ module Chessclub
 
     # What has been captured by now, from the moves played so far.
     private def update_captured : Nil
-      by_white = [] of Kind
-      by_black = [] of Kind
-      (1..@game.ply).each do |ply|
-        move = @game.move_at(ply)
-        next unless move
-
-        if captured = move.captured
-          if Review.mover_of(ply, @game.white_moves_first?).white?
-            by_white << captured
-          else
-            by_black << captured
-          end
-        end
-      end
-      by_white.sort_by! { |kind| Review::PIECE_VALUES[kind] }
-      by_black.sort_by! { |kind| Review::PIECE_VALUES[kind] }
-      @captured_w.kinds = by_white
-      @captured_b.kinds = by_black
-      @material_lead = by_white.sum { |kind| Review::PIECE_VALUES[kind] } -
-                       by_black.sum { |kind| Review::PIECE_VALUES[kind] }
+      state = board_state
+      @captured_w.kinds = state.captured_by_white
+      @captured_b.kinds = state.captured_by_black
+      @material_lead = state.material_lead
     end
 
     # The game: its players, where it stands, and its moves. In the
@@ -1501,15 +1493,31 @@ module Chessclub
         @user.empty? ? nil : @user), @game.moves)
     end
 
-    # What the engine made of the position on the board.
-    private def verdict : Verdict?
-      @verdicts[@game.ply]?
+    # The single position snapshot for this frame, shared by every view.
+    private def board_state : BoardState
+      @board_state_cache ||= BoardState.of(@game, @branch, @branch_at)
     end
 
-    # Whatever board the player is on: the what-if line's game when one
-    # is open, the game itself otherwise.
-    private def active_position : Position
-      (@branch || @game).position
+    # A what-if evaluation, only when it belongs to `state`'s position.
+    private def branch_eval_at(state : BoardState) : Evaluation?
+      evaluation = @branch_eval
+      return unless evaluation && state.in_branch?
+      evaluation if @branch_eval_key == state.position_key
+    end
+
+    # Score for the position on the board: a matching what-if evaluation,
+    # else the game verdict at the matching main-line position. Never a
+    # score from a different branch ply or from the main game's cursor.
+    private def active_score(state : BoardState) : Score?
+      if evaluation = branch_eval_at(state)
+        return evaluation.score
+      end
+      if !state.in_branch?
+        @verdicts[state.ply]?.try(&.score)
+      elsif state.ply.zero? && @game.ply == state.game_ply
+        # Still on the fork's starting position: game verdict matches FEN.
+        @verdicts[state.game_ply]?.try(&.score)
+      end
     end
 
     # Begins — or continues — a what-if line with a move the player made
@@ -1533,6 +1541,8 @@ module Chessclub
       @branch = nil
       @branch_eval = nil
       @branch_note = nil
+      @branch_eval_key = nil
+      @branch_eval_requested_key = nil
       @selected = nil
     end
 
@@ -1540,6 +1550,8 @@ module Chessclub
     # A second stockfish: the game's analyst is busy walking the game.
     private def start_branch_eval : Nil
       @branch_eval = nil
+      @branch_eval_key = nil
+      @branch_eval_requested_key = nil
       @branch_note = nil
       branch = @branch || return
       if @depth.zero?
@@ -1558,6 +1570,7 @@ module Chessclub
         end
         @branch_engine = engine
       end
+      @branch_eval_requested_key = BoardState.position_key(branch.position.fen)
       begin
         engine.evaluate(branch.position.fen, effective_depth(@depth))
       rescue ex : Engine::Error
@@ -1572,6 +1585,8 @@ module Chessclub
       @branch_engine.try(&.close)
       @branch_engine = nil
       @branch_eval = nil
+      @branch_eval_key = nil
+      @branch_eval_requested_key = nil
       @branch_note = message
     end
 
@@ -1586,6 +1601,7 @@ module Chessclub
       begin
         if evaluation = engine.poll
           @branch_eval = evaluation
+          @branch_eval_key = @branch_eval_requested_key
           screen.request_frames
         else
           screen.request_frames
@@ -1628,22 +1644,25 @@ module Chessclub
     end
 
     private def draw_board(screen : Cui::Frame) : Square?
-      position = active_position
+      state = board_state
+      position = state.position
       board = Board.new(position.fen)
       board.piece_set = @pieces
       board.flipped = my_side == :black
       board.flight = @flight
-      board.last_move = (@branch || @game).last_move.try { |move| {move.from, move.to} }
+      board.last_move = state.last_move.try { |move| {move.from, move.to} }
       board.arrow_cache = @arrow_cache
       if from = @selected
         board.selected = from
         board.marks = position.legal_moves.select { |move| move.from == from }.map(&.to)
-      elsif @branch && (evaluation = @branch_eval)
+      elsif state.in_branch?
         # On a what-if line, the arrow points at the engine's best from
-        # the position reached.
-        if line = evaluation.lines.first?
-          if best = position.from_uci(line.move)
-            board.hint = {best.from, best.to}
+        # this exact position only — never another branch ply's line.
+        if evaluation = branch_eval_at(state)
+          if line = evaluation.lines.first?
+            if best = position.from_uci(line.move)
+              board.hint = {best.from, best.to}
+            end
           end
         end
       elsif better = @judgements[@game.ply]?.try &.better?
@@ -1659,7 +1678,7 @@ module Chessclub
     # one of its moves, it plays it, but only at the end of the game: a
     # game being reviewed is stepped through, not changed.
     private def click(square : Square) : Nil
-      position = active_position
+      position = board_state.position
       if from = @selected
         if move = position.move(from, square)
           begin_what_if(move)
@@ -1722,7 +1741,8 @@ module Chessclub
 
     # The game, as numbers: the result, where it stands, who is better.
     private def draw_facts(screen : Cui::Frame) : Nil
-      score = @branch_eval.try(&.score) || verdict.try &.score
+      state = board_state
+      score = active_score(state)
       tone = if score.nil? || score.centipawns == 0
                LibCui::Tone::Neutral
              else
@@ -1730,7 +1750,7 @@ module Chessclub
              end
       screen.row(gap: 8) do
         screen.badge(@game.result.empty? ? Lang.t("playing") : @game.result, solid: true)
-        screen.badge(Lang.t("move %{n} of %{m}", n: @game.ply, m: @game.size))
+        screen.badge(Lang.t("move %{n} of %{m}", n: state.ply, m: state.line_size))
         screen.badge(score.try(&.to_s) || "…", tone: tone)
         if label = @game.time_control_label
           screen.badge(label)
@@ -1780,7 +1800,7 @@ module Chessclub
 
       String.build do |io|
         io << "\nThe player is exploring a what-if: from move #{@branch_at} (the game played #{where_it_left(@game)}) they played instead: #{branch.moves.join(", ")}."
-        if evaluation = @branch_eval
+        if evaluation = branch_eval_at(board_state)
           io << " The engine rates the what-if position #{evaluation.score}"
           if line = evaluation.lines.first?
             if best = branch.position.from_uci(line.move)
@@ -1813,7 +1833,7 @@ module Chessclub
           color: screen.token_color(LibCui::Token::Warning))
       end
 
-      if evaluation = @branch_eval
+      if evaluation = branch_eval_at(board_state)
         score = evaluation.score
         against = @judgements[@branch_at]?.try(&.after)
         note = String.build do |io|
