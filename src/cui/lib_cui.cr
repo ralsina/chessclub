@@ -208,7 +208,6 @@ lib LibCui
     solid : UInt8
     icon : LibC::Char*
     size : LibC::Int
-    min_width : LibC::Float
   end
 
   struct AlertOpts
@@ -234,6 +233,8 @@ lib LibCui
     variant : LibC::Int
     icons : LibC::Char**
     full_width : UInt8
+    badges : LibC::Char**
+    size : LibC::Int
   end
 
   struct DialogOpts
@@ -270,6 +271,8 @@ lib LibCui
     danger : UInt8
     disabled : UInt8
     checked : UInt8
+    font : LibC::Int
+    text_size : LibC::Float
   end
 
   struct ToastOpts
@@ -303,7 +306,6 @@ lib LibCui
     icon : LibC::Char*
     placement : LibC::Int
     tooltip : LibC::Char*
-    size : LibC::Float
   end
 
   struct MarkdownOpts
@@ -340,6 +342,11 @@ lib LibCui
     theme : LibC::Int
     accent : LibC::Int
     follow_system_theme : UInt8
+    app_id : LibC::Char*
+    placement : Void*
+    custom_title_bar : UInt8
+    load_system_cjk : UInt8
+    fullscreen : UInt8
   end
 
   enum ButtonVariant : LibC::Int
@@ -539,6 +546,12 @@ lib LibCui
   fun font_set_role = cui_font_set_role(ui : Void*, role : LibC::Int, font : LibC::Int) : Nil
   fun font_add_fallback = cui_font_add_fallback(ui : Void*, font : LibC::Int, fallback : LibC::Int) : Nil
 
+  struct TextMark
+    start : LibC::Int
+    end_ : LibC::Int
+    color : LibC::Int
+  end
+
   struct CodeEditorOpts
     sentinel : LibC::Int
     lang : LibC::Char*
@@ -551,6 +564,8 @@ lib LibCui
     no_line_numbers : UInt8
     autofocus : UInt8
     placeholder : LibC::Char*
+    marks : TextMark*
+    mark_count : LibC::Int
   end
 
   struct CodeEditorResult
@@ -570,6 +585,12 @@ lib LibCui
   end
 
   fun code_editor_ex = cui_code_editor_ex(ui : Void*, id : LibC::Char*, buf : LibC::Char*, cap : LibC::SizeT, opts : CodeEditorOpts*) : CodeEditorResult
+  fun selectable_text_begin = cui_selectable_text_begin(ui : Void*, group_id : UInt32) : Nil
+  fun selectable_text_end = cui_selectable_text_end(ui : Void*) : Nil
+  fun selectable_text_has = cui_selectable_text_has(ui : Void*) : UInt8
+  fun selectable_text_copy = cui_selectable_text_copy(ui : Void*) : Nil
+  fun selectable_text_clear = cui_selectable_text_clear(ui : Void*) : Nil
+  fun selectable_text_just_dragged = cui_selectable_text_just_dragged(ui : Void*) : UInt8
   fun switch_ex = cui_switch_ex(ui : Void*, label : LibC::Char*, value : Void*, opts : CheckOpts*) : UInt8
   fun checkbox_ex = cui_checkbox_ex(ui : Void*, label : LibC::Char*, value : Void*, opts : CheckOpts*) : UInt8
   fun radio_ex = cui_radio_ex(ui : Void*, label : LibC::Char*, value : LibC::Int*, option : LibC::Int, opts : CheckOpts*) : UInt8
@@ -633,19 +654,6 @@ lib LibCui
 
   alias PaintFn = (Void*, Rect, Void* -> Void)
 
-  struct FocusCanvasResult
-    rect : Rect
-    hovered : UInt8
-    pressed : UInt8
-    clicked : UInt8
-    focused : UInt8
-    mouse : Vec2
-    typed : LibC::Char*
-    scroll : LibC::Int
-  end
-
-  fun focus_canvas_ex = cui_focus_canvas_ex(ui : Void*, id : LibC::Char*, width : Size, height : Size, paint : PaintFn, user : Void*, user_size : LibC::SizeT) : FocusCanvasResult
-
   # A box of the given size that the caller paints itself. The paint
   # callback runs after layout with the canvas's final rectangle, in the
   # coordinates of that rectangle, and gets `user` back; it must not close
@@ -657,6 +665,15 @@ lib LibCui
     clicked : UInt8
     mouse : Vec2
   end
+
+  struct CanvasOpts
+    focusable : UInt8
+    component_input : UInt8
+  end
+
+  fun canvas_ex = cui_canvas_ex(ui : Void*, id : LibC::Char*, width : Size, height : Size, paint : PaintFn, user : Void*, user_size : LibC::SizeT, opts : CanvasOpts*) : CanvasResult
+  fun focused_id = cui_focused_id(ui : Void*) : Id
+  fun request_component_focus = cui_request_component_focus(ui : Void*, id : Id) : Nil
 
   fun canvas = cui_canvas(ui : Void*, id : LibC::Char*, width : Size, height : Size, paint : PaintFn, user : Void*, user_size : LibC::SizeT) : CanvasResult
   fun font_load_file = cui_font_load_file(ui : Void*, path : LibC::Char*) : LibC::Int

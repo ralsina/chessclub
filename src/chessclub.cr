@@ -1952,8 +1952,7 @@ module Chessclub
       mark_w = @layout.cell_w >= 130 ? 30 : 26
       screen.fixed_box(LibCui::Dir::Row, mark_w, gap: 0) do
         if judgement
-          screen.badge(judgement.label.mark, tone: tone_of(judgement.label),
-            min_width: mark_w, small: true)
+          screen.badge(judgement.label.mark, tone: tone_of(judgement.label), small: true)
         end
       end
     end

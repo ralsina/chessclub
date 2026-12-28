@@ -11,6 +11,10 @@ module Chessclub
     # The player's speech bubble in the chat: the accent, well diluted.
     USER_BUBBLE = LibCui::Color.new(r: 245_u8, g: 158_u8, b: 11_u8, a: 26_u8)
 
+    # Selectable-text groups: selecting in one stands down the other's selection.
+    BALLOON_GROUP = 1_u32
+    CHAT_GROUP    = 2_u32
+
     # What the balloon shows: the text, and whether it is markdown.
     alias Entry = Tuple(String, Bool)?
 
@@ -102,12 +106,14 @@ module Chessclub
           @face.draw(screen)
           screen.fixed_box(LibCui::Dir::Column, width - 78, gap: 0) do
             screen.card(pad_x: 12, pad_y: 9) do
-              if capped
-                screen.scroll(id: "balloon", height: BALLOON_CAP) do
+              screen.selectable_text(BALLOON_GROUP) do
+                if capped
+                  screen.scroll(id: "balloon", height: BALLOON_CAP) do
+                    draw_balloon(screen)
+                  end
+                else
                   draw_balloon(screen)
                 end
-              else
-                draw_balloon(screen)
               end
               @balloon_h = screen.last_rect.h.to_f64
             end
@@ -122,11 +128,13 @@ module Chessclub
         end
         screen.card(pad: 12) do
           screen.scroll(id: "chat", height: messages_h) do
-            messages = @coach.try(&.messages)
-            if messages && !messages.empty?
-              draw_messages(screen, messages)
-            else
-              draw_placeholder(screen, width, height)
+            screen.selectable_text(CHAT_GROUP) do
+              messages = @coach.try(&.messages)
+              if messages && !messages.empty?
+                draw_messages(screen, messages)
+              else
+                draw_placeholder(screen, width, height)
+              end
             end
           end
         end
@@ -221,7 +229,7 @@ module Chessclub
             MoveLinks.of(line, @moves, @current_ply).each do |piece|
               if ply = piece.ply
                 if screen.link(piece.text) && (handler = @on_move)
-                  handler.call(ply)
+                  handler.call(ply) unless screen.text_selection_dragging?
                 end
               else
                 screen.text(piece.text, color: screen.token_color(LibCui::Token::Foreground))
@@ -329,8 +337,17 @@ module Chessclub
             follow!
           end
         end
-        screen.text(note_line.call, nowrap: true,
-          color: screen.token_color(LibCui::Token::TextMuted)) unless narrow
+        unless narrow
+          screen.row(gap: 8, align: 2) do
+            screen.text(note_line.call, nowrap: true, grow: true,
+              color: screen.token_color(LibCui::Token::TextMuted))
+            if screen.text_selection?
+              if screen.icon_button(Cui::CUI_ICON_COPY, Lang.t("Copy selected text"))
+                screen.copy_text_selection
+              end
+            end
+          end
+        end
       else
         screen.row(gap: 6) do
           screen.text_input("chat-input", @chat_buffer, input_hint, disabled: true, grow: true)

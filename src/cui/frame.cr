@@ -548,6 +548,33 @@ module Cui
       LibCui.key_pressed(@ui, key) != 0
     end
 
+    # Makes plain text (cui_text, links) inside the block drag-selectable.
+    # `group` tells separate regions apart; Ctrl+C copies the selection.
+    def selectable_text(group : UInt32, &)
+      LibCui.selectable_text_begin(@ui, group)
+      begin
+        yield
+      ensure
+        LibCui.selectable_text_end(@ui)
+      end
+    end
+
+    def text_selection? : Bool
+      LibCui.selectable_text_has(@ui) != 0
+    end
+
+    def copy_text_selection : Nil
+      LibCui.selectable_text_copy(@ui)
+    end
+
+    def clear_text_selection : Nil
+      LibCui.selectable_text_clear(@ui)
+    end
+
+    def text_selection_dragging? : Bool
+      LibCui.selectable_text_just_dragged(@ui) != 0
+    end
+
     # -- Pickers and menus -------------------------------------------------------
 
     # Dropdown bound to an Int32 the caller owns (the selected index, -1 for
@@ -601,9 +628,8 @@ module Cui
 
     # Speed dial: a round button that fans out the given (icon, label)
     # actions. Returns the chosen index on the frame one is picked, else -1.
-    # Size is the round button's diameter in points (default 52).
     def speed_dial(id : String, actions : Array({String, String}),
-                   tooltip : String? = nil, size : Number? = nil) : Int32
+                   tooltip : String? = nil) : Int32
       items = actions.map do |icon, label|
         item = LibCui::SpeedAction.new
         item.icon = icon
@@ -612,7 +638,6 @@ module Cui
       end
       opts = LibCui::SpeedDialOpts.new
       opts.tooltip = tooltip if tooltip
-      opts.size = size.to_f32 if size
       LibCui.speed_dial_ex(@ui, id, items.to_unsafe, items.size, pointerof(opts))
     end
 
@@ -635,13 +660,11 @@ module Cui
     end
 
     def badge(text : String, tone : LibCui::Tone = LibCui::Tone::Neutral,
-              dot : Bool = false, solid : Bool = false, min_width : Number? = nil,
-              small : Bool = false) : Nil
+              dot : Bool = false, solid : Bool = false, small : Bool = false) : Nil
       opts = LibCui::BadgeOpts.new
       opts.tone = tone.value
       opts.dot = dot ? 1_u8 : 0_u8
       opts.solid = solid ? 1_u8 : 0_u8
-      opts.min_width = min_width.to_f32 if min_width
       opts.size = 1 if small # CUI_SIZE_SM
       LibCui.badge_ex(@ui, text, pointerof(opts))
     end

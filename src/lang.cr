@@ -114,6 +114,7 @@ module Chessclub
       "off"                                                                                                                                   => "no",
       "saved ✓"                                                                                                                               => "guardado ✓",
       "Copy the coach's text"                                                                                                                 => "Copiar el texto del entrenador",
+      "Copy selected text"                                                                                                                    => "Copiar el texto seleccionado",
       "Close"                                                                                                                                 => "Cerrar",
       "back"                                                                                                                                  => "volver",
 
@@ -282,6 +283,7 @@ module Chessclub
       "off"                                                                                                                                   => "não",
       "saved ✓"                                                                                                                               => "salvo ✓",
       "Copy the coach's text"                                                                                                                 => "Copiar o texto do treinador",
+      "Copy selected text"                                                                                                                    => "Copiar o texto selecionado",
       "Close"                                                                                                                                 => "Fechar",
       "back"                                                                                                                                  => "voltar",
 
@@ -450,6 +452,7 @@ module Chessclub
       "off"                                                                                                                                   => "non",
       "saved ✓"                                                                                                                               => "enregistré ✓",
       "Copy the coach's text"                                                                                                                 => "Copier le texte du coach",
+      "Copy selected text"                                                                                                                    => "Copier le texte sélectionné",
       "Close"                                                                                                                                 => "Fermer",
       "back"                                                                                                                                  => "retour",
 
@@ -618,6 +621,7 @@ module Chessclub
       "off"                                                                                                                                   => "aus",
       "saved ✓"                                                                                                                               => "gespeichert ✓",
       "Copy the coach's text"                                                                                                                 => "Den Trainertext kopieren",
+      "Copy selected text"                                                                                                                    => "Markierten Text kopieren",
       "Close"                                                                                                                                 => "Schließen",
       "back"                                                                                                                                  => "Zurück",
 

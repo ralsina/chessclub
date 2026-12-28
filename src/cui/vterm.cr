@@ -445,9 +445,13 @@ module Cui
         view = Box(TerminalView).unbox(user)
         view.paint(ui_ptr, rect)
       }
-      result = LibCui.focus_canvas_ex(ui, @id, width, height, paint, box, 0)
+      opts = LibCui::CanvasOpts.new
+      opts.focusable = 1_u8
+      opts.component_input = 1_u8
+      result = LibCui.canvas_ex(ui, @id, width, height, paint, box, 0, pointerof(opts))
+      LibCui.request_component_focus(ui, LibCui.make_id(ui, @id)) if result.clicked != 0
       fit_to(result.rect)
-      handle_input(ui, result) if result.focused != 0
+      handle_input(ui, result) if LibCui.focused_id(ui) == LibCui.make_id(ui, @id)
     end
 
     private def measure_cells(ui : Void*) : Nil
@@ -469,14 +473,10 @@ module Cui
       end
     end
 
-    private def handle_input(ui : Void*, result : LibCui::FocusCanvasResult) : Nil
-      typed_ptr = result.typed
-      unless typed_ptr.null?
-        typed = String.new(typed_ptr)
-        @terminal.send(typed) unless typed.empty?
-      end
+    private def handle_input(ui : Void*, result : LibCui::CanvasResult) : Nil
       mods = LibCui.key_mods(ui)
       vmods = vterm_mods(mods)
+      a_key = LibCui::Key::A.value
       keys = {
         {LibCui::Key::Enter, LibVTerm::VTERM_KEY_ENTER},
         {LibCui::Key::Tab, LibVTerm::VTERM_KEY_TAB},
@@ -495,13 +495,14 @@ module Cui
       keys.each do |cui_key, vterm_key|
         @terminal.key(vterm_key, vmods) if LibCui.key_pressed(ui, cui_key) != 0
       end
-      if mods & (LibCui::MOD_CTRL | LibCui::MOD_ALT) != 0
-        # Ctrl/Alt + letter or digit: typed text drops control characters,
-        # so these arrive as key presses. CUI_KEY_A..Z are 15..40.
-        26.times do |index|
-          if LibCui.key_pressed(ui, LibCui::Key.new(15 + index)) != 0
-            letter = ('a'.ord + index).to_u32
-            @terminal.key_unichar(letter, vmods & (LibVTerm::VTERM_MOD_CTRL | LibVTerm::VTERM_MOD_ALT))
+      26.times do |index|
+        if LibCui.key_pressed(ui, LibCui::Key.new(a_key + index)) != 0
+          ch = ('a'.ord + index)
+          ch = ch - 32 if mods & LibCui::MOD_SHIFT != 0 && (mods & (LibCui::MOD_CTRL | LibCui::MOD_ALT)) == 0
+          if (mods & (LibCui::MOD_CTRL | LibCui::MOD_ALT)) == 0
+            @terminal.send(ch.chr.to_s)
+          else
+            @terminal.key_unichar(ch.to_u32, vmods & (LibVTerm::VTERM_MOD_CTRL | LibVTerm::VTERM_MOD_ALT))
           end
         end
       end
