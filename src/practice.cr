@@ -187,8 +187,18 @@ module Chessclub
 
     # Stops the engine, for when the view is left.
     def close : Nil
+      release_engine
+    end
+
+    # Releases just the engine (e.g. when the finished game is handed to
+    # a review window that brings its own engine); the game stays put.
+    def release_engine : Nil
       @engine.try(&.close)
       @engine = nil
+      @thinking = false
+      @bar_pending = false
+      @held = nil
+      @held_at = nil
     end
 
     # The PGN of the played game, once, for the review that follows it.
@@ -376,10 +386,16 @@ module Chessclub
       engine = @engine
       return unless @bar_pending && engine
 
-      if evaluation = engine.poll
+      begin
+        if evaluation = engine.poll
+          @bar_pending = false
+          @bar_scores[@bar_ply] = evaluation.score
+          @eval_bar.show(evaluation.score) if @bar_ply == @game.ply
+        end
+      rescue Engine::Error
+        # A failed bar refresh drops the engine; a turn builds a new one.
         @bar_pending = false
-        @bar_scores[@bar_ply] = evaluation.score
-        @eval_bar.show(evaluation.score) if @bar_ply == @game.ply
+        release_engine
       end
     end
 
@@ -395,7 +411,11 @@ module Chessclub
       elsif !@bar_pending && !@thinking && !@held && (engine = @engine)
         @bar_pending = true
         @bar_ply = ply
-        engine.evaluate(@game.position.fen, 8)
+        begin
+          engine.evaluate(@game.position.fen, 8)
+        rescue Engine::Error
+          release_engine
+        end
       end
     end
 

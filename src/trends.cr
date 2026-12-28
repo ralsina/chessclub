@@ -188,7 +188,18 @@ module Chessclub
         return if @done
 
         analyst = @analyst || return
-        analyst.poll
+        begin
+          analyst.poll
+        rescue error : Engine::Error
+          @note = error.message
+          finish
+          return
+        end
+        if error = analyst.error
+          @note = error
+          finish
+          return
+        end
         if analyst.finished?
           take(analyst)
         else
@@ -271,6 +282,11 @@ module Chessclub
         analyst = Analyst.new(game, engine, @depth)
         @analyst = analyst
         analyst.start
+        if error = analyst.error
+          @note = error
+          finish
+          return
+        end
         @progress = Progress.new(index + 1, total, from_cache, 0, analyst.total)
       end
 

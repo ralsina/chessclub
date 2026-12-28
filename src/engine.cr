@@ -93,6 +93,12 @@ module Chessclub
     # which program, which build — so cached results are only reused
     # when they would be the same again.
     abstract def fingerprint : String
+
+    # Starts a fresh game for analysis: clears transposition-table state
+    # so a game's verdicts do not depend on what ran on this engine
+    # before it (cold TT in reviews and batches alike).
+    def new_game : Nil
+    end
   end
 
   # Stockfish (or any UCI engine), asked to evaluate positions one at a
@@ -134,6 +140,8 @@ module Chessclub
     @input : IO
     @output : IO::FileDescriptor
     @pending : String
+    # Unfinished tail of the last pump batch, kept until its newline arrives.
+    @carry : String = ""
     @lines : Hash(Int32, Line)
     # The rating of a position with no line of play (a checkmate), if any.
     @bare_score : Score?
@@ -142,6 +150,36 @@ module Chessclub
     @dead : Atomic(Bool) = Atomic(Bool).new(false)
     @closed : Atomic(Bool) = Atomic(Bool).new(false)
     @searching : Atomic(Bool) = Atomic(Bool).new(false)
+
+    # Live engines only: closed ones leave the set so closed instances
+    # (and their pipes and buffers) can be collected, while one process
+    # exit hook still closes any engine nobody closed. `at_exit` blocks
+    # pin whatever they capture until exit, so a per-instance
+    # `at_exit { close }` would retain every engine ever opened.
+    @@live_engines = Set(Engine).new
+    @@live_lock = Mutex.new
+    @@exit_hook_installed = false
+    @@exit_hook_lock = Mutex.new
+
+    def self.live_count : Int32
+      @@live_lock.synchronize { @@live_engines.size }
+    end
+
+    def self.track(engine : Engine) : Nil
+      first = @@exit_hook_lock.synchronize do
+        unless @@exit_hook_installed
+          @@exit_hook_installed = true
+          true
+        end
+      end
+      if first
+        at_exit do
+          pending = @@live_lock.synchronize { @@live_engines.to_a }
+          pending.each(&.close)
+        end
+      end
+      @@live_lock.synchronize { @@live_engines.add(engine) }
+    end
 
     # Where the engine is: $CHESSCLUB_STOCKFISH, or `stockfish` on the path.
     def self.locate : String
@@ -182,9 +220,7 @@ module Chessclub
       # synchronous call would never come back.
       @pump_context = Fiber::ExecutionContext::Parallel.new("engine-pump", 1)
       @pump_context.spawn { pump }
-      # An engine nobody closed leaves the pump blocked in a read
-      # forever, and the process aborts on the way out.
-      at_exit { close }
+      self.class.track(self)
       begin
         send("uci")
         send("setoption name Threads value #{threads}")
@@ -199,6 +235,13 @@ module Chessclub
     # Starts rating `fen`, searching `depth` plies deep. A second ask
     # while one is running stops the first: two searches sharing an
     # engine interleave their info lines and answer with nonsense.
+    # `ucinewgame` tells UCI engines to drop transposition-table state.
+    # Stockfish's UCI loop handles it synchronously before reading the
+    # `position` and `go` that follow on the same pipe.
+    def new_game : Nil
+      send("ucinewgame")
+    end
+
     def evaluate(fen : String, depth : Int32) : Nil
       stop_searching
       @lines.clear
@@ -242,6 +285,7 @@ module Chessclub
       return if @closed.get
 
       @closed.set(true)
+      @@live_lock.synchronize { @@live_engines.delete(self) }
       begin
         send("quit")
       rescue IO::Error | Error
@@ -293,15 +337,26 @@ module Chessclub
     end
 
     # Moves whatever complete lines the pump has gathered through the
-    # parser. True once the evaluation ended (the engine printed its
-    # choice of move).
+    # parser, holding back any tail without a newline until it finishes.
+    # Lines after `bestmove` in the same batch are drained without being
+    # mixed into this search's results. True once `bestmove` arrived.
     private def read_lines : Bool
-      pending = @lock.synchronize { moved = @pending; @pending = String.new; moved }
+      batch = @lock.synchronize { moved = @pending; @pending = String.new; moved }
 
-      pending.each_line do |line|
-        return true if take(line.strip)
+      bytes = (@carry + batch).to_slice
+      cut = -1
+      bytes.each_with_index { |byte, i| cut = i if byte == 10_u8 }
+      return false if cut < 0
+
+      complete = String.new(bytes[0, cut + 1])
+      @carry = String.new(bytes[cut + 1, bytes.size - cut - 1])
+
+      finished = false
+      complete.each_line do |line|
+        next if finished
+        finished = true if take(line.strip)
       end
-      false
+      finished
     end
 
     # Takes one line of output; true when it is the end of the evaluation.
@@ -361,6 +416,9 @@ module Chessclub
   class Analyst
     getter total : Int32
     getter verdicts = {} of Int32 => Verdict
+    # Set when the engine dies or fails mid-run; the analyst closes the
+    # engine and marks itself finished rather than raising into screens.
+    getter error : String? = nil
 
     def initialize(@game : Game, @engine : EngineBase, @depth : Int32)
       @total = game.size
@@ -385,21 +443,36 @@ module Chessclub
       return if started?
 
       @started = true
-      @engine.evaluate(@position.fen, @depth)
+      begin
+        @engine.new_game
+        @engine.evaluate(@position.fen, @depth)
+      rescue ex : Engine::Error
+        fail_run(ex.message)
+      end
     end
 
     def poll : Nil
       return unless running?
-      return unless evaluation = @engine.poll
+      begin
+        return unless evaluation = @engine.poll
 
-      record(@ply, evaluation)
-      if @ply < @total && (move = @game.move_at(@ply + 1))
-        @position.play(move)
-        @ply += 1
-        @engine.evaluate(@position.fen, @depth)
-      else
-        @finished = true
+        record(@ply, evaluation)
+        if @ply < @total && (move = @game.move_at(@ply + 1))
+          @position.play(move)
+          @ply += 1
+          @engine.evaluate(@position.fen, @depth)
+        else
+          @finished = true
+        end
+      rescue ex : Engine::Error
+        fail_run(ex.message)
       end
+    end
+
+    private def fail_run(message : String?) : Nil
+      @error = message || "the engine failed"
+      @finished = true
+      @engine.close
     end
 
     private def record(ply : Int32, evaluation : Evaluation) : Nil

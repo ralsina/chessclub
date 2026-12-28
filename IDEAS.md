@@ -6,7 +6,7 @@ Suggested implementation order from foundational prerequisites through high-leve
 
 ## Phase 0 — Foundation (unlocks everything below)
 
-### 1. Pre-check `VerdictsCache` without spawning an engine *(tiny)*
+### 1. ~~Pre-check `VerdictsCache` without spawning an engine~~ *(done 2026-12-28: `Window#start_analysis` checks `VerdictsCache` from `Trends::Identity` before `EngineBase.build`, and `fill_copy_buffer` reserves the NUL byte — `BUGS.md` #38 and #40)*
 - **Why:** Currently `Window#start_analysis` constructs `EngineBase.build` just to read `engine.fingerprint` and immediately closes it on a cache hit. Once Trends analyzes 10–20 games in a batch, avoiding wasted Stockfish/Faile startups makes cached loads instant.
 - **Touches:** `src/engine.cr`, `src/faile.cr`, `src/chessclub.cr`
 - **Also:** Fix the exact-multiple NUL byte edge case in `fill_copy_buffer` (`>=` instead of `>`).

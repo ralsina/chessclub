@@ -129,3 +129,32 @@ module Chessclub
     end
   end
 end
+
+module Chessclub
+  describe "atomic cache writes (#39)" do
+    it "leaves no temp files behind and round-trips entries cleanly" do
+      key = "atomic-#{Random.new.hex(8)}"
+      path = File.join(VerdictsCache.dir, "#{key}.json")
+      begin
+        # Full-coverage key for a single-position game (only start position rated)
+        g0 = Game.load("*")
+        v0 = {0 => Verdict.new(0, Score.new(15), nil, nil, [] of Line)}
+        VerdictsCache.save(key, v0)
+        File.file?(path).should be_true
+        leftovers = Dir.glob(File.join(VerdictsCache.dir, "#{key}.json.tmp*"))
+        leftovers.should be_empty
+        VerdictsCache.load(key, g0).should_not be_nil
+      ensure
+        File.delete?(path)
+      end
+    end
+
+    it "cleans its temp file when the write fails" do
+      bad_dir = File.join(Dir.tempdir, "nonexistent_cache_dir_#{Process.pid}_#{rand(99999)}")
+      target = File.join(bad_dir, "entry.json")
+      expect_raises(Exception) { CacheIO.write(target, "{}") }
+      File.file?(target).should be_false
+      File.file?("#{target}.tmp.#{Process.pid}").should be_false
+    end
+  end
+end

@@ -1,5 +1,6 @@
 require "spec"
 require "../src/trends"
+require "../src/preheat"
 
 # A player's games with the engine's word on every position, made up so
 # the arithmetic can be checked by hand.
@@ -243,6 +244,44 @@ module Chessclub
         ENV["CHESSCLUB_STOCKFISH"] = nil
         system("rm -rf #{sandbox.inspect}")
       end
+    end
+  end
+end
+
+module Chessclub
+  describe "Batch / preheat mid-run engine death (#31)" do
+    it "finishes the batch with a note and exits 1 from preheat instead of raising" do
+      script = File.join(Dir.tempdir, "dying_engine_#{Process.pid}_#{rand(99999)}.py")
+      File.write(script, <<-PY)
+        import sys, os
+        for raw in sys.stdin:
+            w = raw.split()
+            if not w:
+                continue
+            if w[0] == "uci":
+                print("uciok", flush=True)
+            elif w[0] == "isready":
+                print("readyok", flush=True)
+            elif w[0] == "go":
+                # Dies mid-search, after one partial info line and no bestmove.
+                print("info depth 3 multipv 1 score cp 2", end="", flush=True)
+                os._exit(1)
+        PY
+      python = Process.find_executable("python3") || "python3"
+      old = ENV["CHESSCLUB_STOCKFISH"]?
+      ENV["CHESSCLUB_STOCKFISH"] = "#{python} #{script}"
+
+      summaries = [
+        Summary.new("https://example.test/1", "ralsina", "A", "win", "loss", "blitz", true, 1_769_000_000_i64, "1. e4 e5 1-0"),
+        Summary.new("https://example.test/2", "ralsina", "B", "win", "loss", "blitz", true, 1_769_000_000_i64, "1. d4 d5 1-0"),
+      ]
+      output = IO::Memory.new
+      code = Preheat.run(summaries, "ralsina", "stockfish", 8, output)
+      code.should eq(1)
+      output.to_s.should contain("could not judge the games")
+    ensure
+      ENV["CHESSCLUB_STOCKFISH"] = old
+      File.delete?(script) if script
     end
   end
 end

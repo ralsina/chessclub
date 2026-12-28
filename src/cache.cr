@@ -61,7 +61,7 @@ module Chessclub
 
     def self.save(key : String, summary : String, comments : Hash(Int32, String)) : Nil
       Dir.mkdir_p(dir)
-      File.write(File.join(dir, "#{key}.json"), {
+      CacheIO.write(File.join(dir, "#{key}.json"), {
         version:  VERSION,
         summary:  summary,
         comments: comments,
@@ -71,12 +71,30 @@ module Chessclub
     end
   end
 
+  # Atomic cache file writes shared by the cache modules.
+  module CacheIO
+    # Writes via a temp file in the same directory plus rename, so a
+    # concurrent `--preheat` and in-app warmer never see half a JSON file.
+    def self.write(path : String, content : String) : Nil
+      tmp = "#{path}.tmp.#{Process.pid}"
+      begin
+        File.write(tmp, content)
+        File.rename(tmp, path)
+      ensure
+        File.delete?(tmp) if File.exists?(tmp)
+      end
+    end
+  end
+
   # The engine's verdicts, cached by everything the engine was asked:
   # which engine and build, how deep, and which game. A review whose
-  # verdicts are cached skips the engine entirely — the analysis is
-  # deterministic, so the answers would be the same anyway.
+  # verdicts are cached skips the engine entirely — each game is judged
+  # with a cleared transposition table, so answers do not depend on
+  # batch order or what was judged before.
   module VerdictsCache
-    VERSION = 1
+    # 2: games are analyzed with `ucinewgame` / cleared TT per game, so
+    # batch-judged and review-judged verdicts are the same answers.
+    VERSION = 2
 
     # JSON shapes for the records; the app's own records stay plain.
     private record ScoreData, centipawns : Int32, mate_in : Int32? do
@@ -162,7 +180,9 @@ module Chessclub
 
       def self.save(key : String, narrative : String) : Nil
         Dir.mkdir_p(dir)
-        File.write(File.join(dir, "#{key}.json"), {"narrative" => narrative}.to_json)
+        CacheIO.write(File.join(dir, "#{key}.json"), {"narrative" => narrative}.to_json)
+      rescue
+        # Cache is best-effort; never fail analysis on a write error.
       end
     end
 
@@ -212,7 +232,7 @@ module Chessclub
       stored = verdicts.to_h do |ply, verdict|
         {ply.to_s, VerdictData.of(verdict)}
       end
-      File.write(File.join(dir, "#{key}.json"), {
+      CacheIO.write(File.join(dir, "#{key}.json"), {
         version:  VERSION,
         verdicts: stored,
       }.to_json)

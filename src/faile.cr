@@ -401,6 +401,13 @@ module Chessclub
       @closed = true
     end
 
+    # Clears the transposition table between analyzed games so verdicts
+    # match a cold engine's (see Engine#new_game).
+    def new_game : Nil
+      wait_search_done
+      @lock.synchronize { @tt.clear }
+    end
+
     private def wait_search_done : Nil
       @stop.set(true)
       deadline = Time.instant + 30.seconds

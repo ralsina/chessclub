@@ -588,6 +588,8 @@ module Chessclub
         practice.close
         @practice = nil
       elsif pgn = practice.take_review_pgn
+        # Hand the finished game to the review without two engines on it.
+        practice.release_engine
         # The practice headers name the player; the review is told the
         # same name, or with an empty one it loses the label.
         @review = Window.new(Game.load(pgn), @pieces, @depth, @coach, backable: true,
@@ -943,27 +945,39 @@ module Chessclub
     end
 
     private def start_analysis(depth : Int32) : Nil
+      # Check the cache from the engine's identity before starting any
+      # process: a cached review opens with zero engines spawned.
+      if identity = Trends::Identity.of(@engine_preference)
+        @engine_name = identity.name
+        limit = identity.max_depth
+        depth_now = depth > limit ? limit : depth
+        key = VerdictsCache.key(identity.fingerprint, depth_now, @game)
+        @verdicts_key = key
+        @verdicts_saved = false
+        if cached = VerdictsCache.load(key, @game)
+          apply_verdicts(cached)
+          @analyst = nil
+          @engine = nil
+          return
+        end
+      end
+
       engine = EngineBase.build(@engine_preference)
       @engine = engine
       @engine_name = engine.name
-      key = VerdictsCache.key(engine.fingerprint, effective_depth(depth), @game)
+      depth_now = effective_depth(depth)
+      key = VerdictsCache.key(engine.fingerprint, depth_now, @game)
       @verdicts_key = key
       @verdicts_saved = false
 
-      # The analysis is deterministic: a review judged once is judged
-      # forever, so a cached run replaces the engine wholesale.
-      if cached = VerdictsCache.load(key, @game)
-        apply_verdicts(cached)
-        engine.close
-        @engine = nil
-        return
-      end
-
-      analyst = Analyst.new(@game, engine, effective_depth(depth))
+      analyst = Analyst.new(@game, engine, depth_now)
       @analyst = analyst
       # The analyst fills its own hash in; the window reads it live.
       @verdicts = analyst.verdicts
       analyst.start
+      if err = analyst.error
+        fail_analysis(err)
+      end
     rescue ex : Engine::Error
       @engine_note = ex.message
     end
@@ -1343,6 +1357,13 @@ module Chessclub
     # Takes in whatever the engine has found, a position at a time, and
     # judges the moves whose positions are rated. While it is still
     # working, the window keeps asking for frames to ask again.
+    private def fail_analysis(message : String?) : Nil
+      @analyst = nil
+      @engine.try &.close
+      @engine = nil
+      @engine_note = message
+    end
+
     private def poll_analysis(screen : Cui::Frame) : Nil
       analyst = @analyst
       return unless analyst
@@ -1350,10 +1371,11 @@ module Chessclub
       begin
         analyst.poll
       rescue ex : Engine::Error
-        @analyst = nil
-        @engine.try &.close
-        @engine = nil
-        @engine_note = ex.message
+        fail_analysis(ex.message)
+        return
+      end
+      if err = analyst.error
+        fail_analysis(err)
         return
       end
       screen.request_frames if analyst.running?
@@ -1511,7 +1533,12 @@ module Chessclub
         end
         @branch_engine = engine
       end
-      engine.evaluate(branch.position.fen, effective_depth(@depth))
+      begin
+        engine.evaluate(branch.position.fen, effective_depth(@depth))
+      rescue ex : Engine::Error
+        end_what_if
+        @engine_note = ex.message
+      end
     end
 
     # Takes in the what-if evaluation when it has arrived. Frames keep
@@ -1522,11 +1549,16 @@ module Chessclub
       return if @branch_eval
       return unless engine = @branch_engine
 
-      if evaluation = engine.poll
-        @branch_eval = evaluation
-        screen.request_frames
-      else
-        screen.request_frames
+      begin
+        if evaluation = engine.poll
+          @branch_eval = evaluation
+          screen.request_frames
+        else
+          screen.request_frames
+        end
+      rescue ex : Engine::Error
+        end_what_if
+        @engine_note = ex.message
       end
     end
 

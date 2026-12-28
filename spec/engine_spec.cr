@@ -298,3 +298,164 @@ module Chessclub
     end
   end
 end
+
+module Chessclub
+  # Appends a pipe chunk like the pump does, so #poll runs read_lines.
+  class Engine
+    def feed_chunk_for_test(chunk : String) : Nil
+      @lock.synchronize { @pending += chunk }
+    end
+  end
+
+  # Stand-in engine whose failures are scripted from the spec.
+  class ScriptedFailEngine < EngineBase
+    property? fail_on_eval = false
+    property? fail_on_poll = false
+    getter? closed = false
+
+    def evaluate(fen : String, depth : Int32) : Nil
+      raise Engine::Error.new("eval pipe broke") if @fail_on_eval
+    end
+
+    def poll : Evaluation?
+      raise Engine::Error.new("engine died mid-run") if @fail_on_poll
+      nil
+    end
+
+    def close : Nil
+      @closed = true
+    end
+
+    def name : String
+      "failstub"
+    end
+
+    def max_depth : Int32
+      10
+    end
+
+    def fingerprint : String
+      "failstub-v1"
+    end
+  end
+
+  module EngineBugfixFixtures
+    def self.stub_cmd : String
+      python = Process.find_executable("python3") || Process.find_executable("python") || "python3"
+      "#{python} #{File.join(__DIR__, "fake_engine.py")}"
+    end
+  end
+
+  describe "engine bugfix regressions" do
+    it "keeps only live engines in the process exit registry (#33)" do
+      baseline = Engine.live_count
+      engines = Array(Engine).new(3)
+      begin
+        3.times { engines << Engine.new(EngineBugfixFixtures.stub_cmd, multipv: 1) }
+        Engine.live_count.should eq(baseline + 3)
+      ensure
+        engines.each(&.close)
+      end
+      Engine.live_count.should eq(baseline)
+      # Closing twice is a no-op and does not corrupt the registry.
+      engines.first.close
+      Engine.live_count.should eq(baseline)
+    end
+
+    it "holds partial pipe lines and drains lines after bestmove (#35)" do
+      engine = Engine.new(EngineBugfixFixtures.stub_cmd, multipv: 1)
+      begin
+        sleep 50.milliseconds
+        # Incomplete line (no newline) must not be parsed as a score yet.
+        engine.feed_chunk_for_test("info depth 5 multipv 1 score cp 4")
+        engine.poll.should be_nil
+        # Second half arrives in the next chunk; batch also carries bestmove
+        # plus a trailing info line belonging to no search we asked for.
+        engine.feed_chunk_for_test("5 pv e2e4\nbestmove e2e4\ninfo depth 9 multipv 1 score cp 999 pv d2d4\n")
+        ev = engine.poll || raise "expected an evaluation after bestmove"
+        ev.score.centipawns.should eq(45)
+        ev.lines.size.should eq(1)
+        ev.lines.first.move.should eq("e2e4")
+
+        # A UTF-8 character split mid-byte across two reads never produces an invalid string.
+        head = ("info string caf" + String.new(Bytes[0xC3_u8]))
+        tail = String.new(Bytes[0xA9_u8]) + " e2e4 pv e2e4\nbestmove e2e4\n"
+        engine.feed_chunk_for_test(head)
+        engine.poll.should be_nil
+        engine.feed_chunk_for_test(tail)
+        engine.poll.should_not be_nil
+      ensure
+        engine.close
+      end
+    end
+
+    it "turns engine failure in start and poll into analyst.error (#31)" do
+      game = Game.load("1. e4 e5 1-0")
+
+      eng1 = ScriptedFailEngine.new
+      eng1.fail_on_eval = true
+      a1 = Analyst.new(game, eng1, 8)
+      a1.start
+      a1.error.should_not be_nil
+      a1.finished?.should be_true
+      a1.running?.should be_false
+      eng1.closed?.should be_true
+
+      eng2 = ScriptedFailEngine.new
+      eng2.fail_on_poll = true
+      a2 = Analyst.new(game, eng2, 8)
+      a2.start
+      a2.poll
+      a2.error.should_not be_nil
+      a2.finished?.should be_true
+      a2.error.to_s.should contain("engine died mid-run")
+      eng2.closed?.should be_true
+    end
+
+    it "emits ucinewgame once per analyzed game so verdicts do not share TT state (#37)" do
+      dir = Dir.tempdir
+      script = File.join(dir, "uci_log_#{Process.pid}_#{rand(99999)}.py")
+      log = script + ".log"
+      File.write(script, <<-PY)
+        import sys
+        log = open(sys.argv[1], "a")
+        for raw in sys.stdin:
+            log.write(raw.strip() + chr(10))
+            log.flush()
+            w = raw.split()
+            if w and w[0] == "uci":
+                print("uciok", flush=True)
+            elif w and w[0] == "isready":
+                print("readyok", flush=True)
+            elif w and w[0] == "go":
+                print("bestmove a2a3", flush=True)
+            elif w and w[0] == "quit":
+                break
+        PY
+      python = Process.find_executable("python3") || "python3"
+      engine = Engine.new("#{python} #{script} #{log}", multipv: 1)
+      begin
+        game = Game.load("1. e4 e5 1-0")
+        2.times do
+          analyst = Analyst.new(game, engine, 6)
+          analyst.start
+          500.times do
+            analyst.poll
+            break if analyst.finished?
+            sleep 5.milliseconds
+          end
+          analyst.finished?.should be_true
+          analyst.error.should be_nil
+        end
+        lines = File.read(log).lines.map(&.strip).reject(&.empty?)
+        lines.count("ucinewgame").should eq(2)
+        first_u = lines.index("ucinewgame") || raise "missing ucinewgame"
+        lines[first_u + 1].should start_with("position ")
+      ensure
+        engine.close
+        File.delete?(script)
+        File.delete?(log)
+      end
+    end
+  end
+end

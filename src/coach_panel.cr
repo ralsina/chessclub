@@ -189,9 +189,11 @@ module Chessclub
       text = copy_source.call || return
 
       @copy_text = text
-      # A long conversation outgrows the buffer: it grows with it.
-      if text.bytesize > @copy_buffer.size
-        @copy_buffer = Bytes.new(Math.max(text.bytesize, @copy_buffer.size * 2))
+      # A long conversation outgrows the buffer: it grows with it, keeping
+      # room for the NUL terminator CUI's editor requires.
+      needed = text.bytesize + 1
+      if needed > @copy_buffer.size
+        @copy_buffer = Bytes.new(Math.max(needed, @copy_buffer.size * 2))
       end
       @copy_buffer.fill(0)
       text.to_slice.copy_to(@copy_buffer)

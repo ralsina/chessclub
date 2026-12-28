@@ -1,191 +1,151 @@
 # Known Bugs & Issues
 
-Audit snapshot as of `fbd1e75` (`crystal spec`: 140/140 passing, `bin/test-c`: OK, `bin/ameba`: 53/53 passing).
+Audit snapshot as of `df5021d` (`crystal spec`: 203/203 passing, `bin/test-c`: OK, `bin/ameba`: 78 files inspected, 0 failures).
 
 ## Status
 
-Third pass, 2026-12-27. Also fixed: the games list is a grid of cards, the accuracy curve is refitted against chess.com's own figures, the coach's move list says who played each move, and the practice game's bugs (#21–#30, except the worker's shared pool).
+Also fixed after pass 4 (2026-12-28): **#31, #33, #34, #35, #37, #38, #39, #40** — moved to `Fixed (archive)` below. Verified with `crystal spec` (213/213 passing) and `bin/ameba` (79 files, 0 failures).
 
-Second pass, 2026-12-26. Fixed: **1, 2, 4, 5, 6, 7, 8, 11, 12, 14, 15, 16, 18, 19**, and the wasted half of **9** (the games list is only fetched again when the user or the site changed). **10** is fixed too: the mover now comes from the game's starting position, not from ply parity. **5** landed after all: a bare launch opens a welcome settings screen, and saving a name leads to the games list.
+Fourth pass, 2026-12-28. Reconciled the tracker with the tree and filed eleven new issues (#31–#41) from a code review. Every item below was checked against the current source, not copied forward from an older status note.
 
-Not done, on purpose:
+**Item numbers are stable IDs** and are never reused, so cross-references such as `IDEAS.md`'s pointers to `BUGS.md` #9, #17, #18, #19 and #20 keep resolving. Fixed items move to `## Fixed (archive)` at the bottom with a short note on what fixed them and where that was verified.
 
-- **9**, the rest (one shared worker pool, contexts shut down on close): a refactor of how every worker is made.
-- **13**: not a bug. Depth 0 is reachable through `--depth` and the config file; only a dead ternary went.
-- **17** (split `src/chessclub.cr`): a refactor.
-- **20**: accepted for now, as noted below.
+- **Open — High:** none.
+- **Open — Medium:** #9 (worker contexts never shut down — remainder deferred), #10 (partly fixed: scoresheet still puts Black's moves under White for FEN games), #32 (`apply_settings` leaves `Picker` with stale piece set and depth), #36 (grading and accuracy curves disagree and overclaim).
+- **Open — Low / Cleanup:** #17 (`src/chessclub.cr` monolith — deferred), #20 (proxy long-cap padding — accepted for now), #41 (time-class labels and Lichess bare controls).
+- **Not a bug / left as found on purpose:** #13 (depth 0 reachable outside the depth menu); the `sleep` in `Engine#stop_searching` (`src/engine.cr:221`, maintainer: intentional move pacing).
+- **Fixed and verified in this pass:** #1, #2, #3, #4, #5, #6, #7, #8, #11, #12, #14, #15, #16, #18, #19, and #21–#30 (including #27, previously marked only partly fixed: both reported problems are now addressed). #4's `IndexError` crash is gone; the one-byte NUL truncation that remained at exact capacity is tracked separately as #40.
 
-Left as found: chess.com calls a 600-second control rapid where `TimeClass.of` calls it blitz (the boundary is 780 seconds there). Pre-existing and shared with the picker, so it was not touched.
+Earlier passes (condensed from the previous header):
+
+- **Pass 2 (2026-12-26):** fixed #1, #2, #4, #5, #6, #7, #8, #10 (engine/coach side), #11, #12, #14, #15, #16, #18, #19 and the picker re-fetch half of #9 (which introduced #32).
+- **Pass 3 (2026-12-27):** fixed the practice bugs #21–#30 and the game-grid/coach-move-list/accuracy refit work of that pass; #21–#30 were annotated inline, which pass 4 moved into the archive.
 
 ---
 
 ## High
 
-### 1. Settings "back" button does nothing
-- **Where:** `src/settings.cr:146`
-- **Problem:** `screen.button(Lang.t("back"))` ignores its return value, so clicking **back** never leaves the settings screen. Only pressing `Escape` returns `:back`.
-- **Fix:** Return `:back` when the button is clicked (or set a `@back_requested` flag inside the layout block and return `:back` at the end of `frame`).
-
-### 2. Saving settings crashes on non-string YAML values
-- **Where:** `src/settings.cr:209` (also missing explicit `require "yaml"`)
-- **Problem:** `SettingsScreen.save_config` copies existing keys with `merged[key.as_s] = value.as_s`. If a user hand-edited `config.yml` with an unquoted number or boolean (e.g. `depth: 12`, which `docopt/config` explicitly supports), clicking **Save** raises `TypeCastError`. The file also relies on a transitive `require "yaml"` instead of requiring it directly.
-- **Fix:** Add `require "yaml"` to `src/settings.cr`, and preserve raw `YAML::Any` values (or convert with `value.to_s` / merge on `Hash(String, YAML::Any)`).
-
-### 3. ~~Analysis cache key drops `base_url` and ignores language~~ *(fixed in `721b880`)*
-- **Where:** `src/chessclub.cr:619`, `src/chessclub.cr:976-977`, `src/cache.cr:24-27`
-- **Problem:** `@coach_key_part` is built as `"#{coach.provider}|#{coach.base_url}|#{coach.model}"`, but `open_the_conversation` splits it as:
-  ```crystal
-  model, _, base = @coach_key_part.partition("|")
-  _, _, base = base.partition("|")
-  ```
-  This passes `(provider, model)` to `AnalysisCache.key(model, base_url, ...)` instead of `(model, base_url)`. Switching `base_url` while keeping the same provider + model reuses stale cache entries. Separately, `AnalysisCache.key` omits `Lang.code`, so switching interface language serves cached coach summaries and comments in the old language.
-- **Fix:** Store `provider`, `base_url`, and `model` separately (instead of pipe-joining and re-splitting), and include `Lang.code` (plus a prompt version if needed) in `AnalysisCache.key`.
-
-### 4. Fixed-buffer `copy_to` can crash with `IndexError`
-- **Where:** `src/chessclub.cr:573`, `src/chessclub.cr:1653-1659` (`@copy_buffer`, 16,384 bytes) and `src/settings.cr:11`, `src/settings.cr:236` (`BUF`, 384 bytes)
-- **Problem:** `text.to_slice.copy_to(buffer)` raises `IndexError` when the source slice is larger than the destination buffer. A long game with coach summary, follow-up chat, and per-move comments can exceed 16 KB; a long URL or API key can exceed 384 bytes.
-- **Fix:** Resize the buffer when needed (e.g. for `@copy_buffer`) or slice to `{source.size, dest.size - 1}.min` on a UTF-8 boundary before copying.
-
-### 5. First run with no args or `user` config calls `abort`
-- **Where:** `src/chessclub.cr:266`
-- **Problem:** Launching the binary without `<pgn>`, `--demo`, or a configured `user` exits immediately with a CLI error instead of opening a UI.
-- **Fix:** Launch an onboarding/settings screen (planned).
-
-### 21. Resigning during the engine's turn lets the engine play and overwrite `@over` *(fixed 2026-12-27: resigning drops the engine's answer; the turn refuses to land once the game is over)*
-- **Where:** `src/practice.cr:179-186`, `src/practice.cr:230-265`
-- **Problem:** `resign` does not clear `@thinking`, `@held`, or `@held_at`, and `take_engine_turn` / `apply_held_answer` do not check `@over`. If the player resigns while the engine is thinking or holding a move for `MOVE_DELAY`, the engine still plays its move onto the board, updates `@eval_bar`, triggers a glide animation, and calls `check_over` — which can overwrite `@over = "You resigned"` if that move ends the game.
-- **Fix:** Clear `@thinking`, `@held`, and `@held_at` in `resign`, and return early from `take_engine_turn` and `apply_held_answer` when `@over` is set.
+*None open.*
 
 ---
 
 ## Medium
 
-### 6. `Engine#close` can hang indefinitely
-- **Where:** `src/engine.cr:209-216`
-- **Problem:** After sending `"quit"`, `close` calls an unbounded `@process.wait`. If the UCI engine hangs or ignores `quit`, closing a review window or exiting the app blocks forever.
-- **Fix:** Wait with a short timeout (or signal/terminate after a deadline before calling `wait`).
+### 9. Worker execution contexts are never shut down on navigation *(partly fixed 2026-12-26: picker re-fetch; context shutdown still open)*
+- **Where:**
+  - `src/engine.cr:183` (`@pump_context`, a 1-thread `Parallel` context never shut down in `Engine#close`, `src/engine.cr:241-257`).
+  - `src/faile.cr:358` (`@worker`, not shut down in `FaileEngine#close`, `src/faile.cr:399-402`).
+  - `src/llm.cr:129` (`Coach`'s `@worker` — `Coach` has no `close` method at all).
+  - `src/openings.cr:84` (`Openings::Lookup` has no `close` either; `Window#close` at `src/chessclub.cr:938-943` never touches `@openings`).
+  - `src/picker.cr:101` (`Picker`'s `@worker`, left running whenever `@picker` is replaced).
+  - `Coach` instances dropped without closing their worker context: `TrendsScreen#restart` replaces `@coach` with a fresh `Coach.new` on every count/time-class change (`src/trends_screen.cr:120-131`, line 131; filter callers at lines 230–247), and `PuzzlesScreen#goto_puzzle` sets `@coach = nil` (`src/puzzles.cr:335`) while a new `Coach` is created lazily on the next hint (`src/puzzles.cr:316`). `PracticeScreen` also lazily creates `Openings::Lookup` and `Coach` (`src/practice.cr:539, 737`) and closes neither in `close`.
+- **Problem:** Every constructor above allocates a `Fiber::ExecutionContext::Parallel`, which spawns real OS threads, and nothing in the repo ever calls `shutdown` on a context. Verified 2026-12-28: creating and then `close`-ing 5 `Engine` instances moves `/proc/self/status` `Threads:` from **13 to 18** and leaves it at 18. `Coach` churn is worse because whole `Coach` objects are discarded without closing: stepping past 20 hinted puzzles can leak ~20 coach worker threads, and toggling the Trends filter back and forth does the same. Opening and closing 20 games also leaves 20 `Openings::Lookup` contexts alive (plus an engine pump context per engine opened and not shut down).
+  The picker re-fetch half of the original report **is** fixed (`apply_settings` only rebuilds `Picker` when `user` or `source` changes, `src/chessclub.cr:700, 711`), but guarding on only those two fields without updating the other fields introduced #32.
+- **Fix:**
+  - Share a small pool of `Parallel` contexts instead of allocating one per screen object (e.g. one shared HTTP context for `Coach` / `Openings::Lookup` / `Picker` requests, owned for the app's lifetime). That single change removes most context leaks without needing per-request thread teardown.
+  - For per-object contexts that remain (`Engine` pump, `FaileEngine` worker), call `@context.shutdown` after the pump/worker has exited in `close` (note `Fiber::ExecutionContext::Parallel#shutdown` closes the queues and joins worker threads — verify pump fiber has finished reading EOF first so `shutdown` doesn't block).
+  - Stop constructing throwaway `Coach`s in `TrendsScreen#restart` and `PuzzlesScreen#goto_puzzle`: reuse one `Coach` and reset its conversation (`messages`, `turns`, `comments` state), or give `Coach` a `close` and call it before dropping. Finishes `IDEAS.md` Phase 4 #17. Heap retention from `Engine` `at_exit` is separate and smaller to fix — see #33.
 
-### 7. `Process.new` uses `shell: true` for the engine command
-- **Where:** `src/engine.cr:142`
-- **Problem:** `Engine#initialize` spawns `command` via a shell. Aside from unnecessary shell overhead, unusual paths/arguments in `CHESSCLUB_STOCKFISH` (e.g. spaces or metacharacters) can break or behave unexpectedly.
-- **Fix:** Split arguments cleanly (e.g. `Process.parse_arguments`) and invoke `Process.new(exe, args, shell: false, ...)`.
+### 10. Scoresheet still assumes White moves first for FEN games *(partly fixed)*
+- **Where:** `Window#draw_moves` (`src/chessclub.cr:1796-1871`: `"White"` / `"Black"` headers at line 1804, `game_rows` at line 1822, row label and ply pairing at lines 1825–1828); `Window#moves_offset_for` (`src/chessclub.cr:1004-1008`).
+- **Problem:** The engine and coach attribution half of the original report **is fixed**: `Game#white_moves_first?` (`src/game.cr:135-137`) is used by `Review.mover_of` in `Review.of` (`src/engine.cr:497`), `Accuracy.game` (`src/engine.cr:661`), `CoachContext` (`src/llm.cr:523, 588, 754, 787`) and captured-material logic (`src/chessclub.cr:1233`). But `Window#draw_moves` still hardcodes the `"White"` and `"Black"` headers, places `[index * 2 + 1, index * 2 + 2]` in them, and labels every row `"#{index + 1}."`.
+  For a PGN starting from a `[FEN "... b ..."]` position (Black to move), ply 1 is **Black's** move and is drawn in the **White** column — every move in the scoresheet is attributed to the wrong player, contradicting `Review` grades and the coach's move labels on the same screen. Row count, row pairing and `moves_offset_for`'s `ply // 2` scroll math all assume ply 1 belongs in the first (White) slot of a pair.
+- **Fix:** Build scoresheet rows from `@game.white_moves_first?` (and the FEN full-move number when present, e.g. move `n` when `[FEN ... 0 n]` starts mid-game): when Black moves first, the opening row has an empty White cell, label `n...`, and ply 1 in the Black cell; subsequent rows pair `(Black, White)` with the matching move numbers. Make `moves_offset_for` compute the row index from that same mapping. Add a spec exercising `Window` scoresheet row construction for a Black-to-move FEN (extract the row-mapping helper to a pure function so a spec can test it without drawing a window).
 
-### 8. Unsynchronized flags shared across `ExecutionContext::Parallel` threads
-- **Where:** `src/faile.cr:313`, `src/faile.cr:341`, `src/faile.cr:363-373`, `src/faile.cr:395-397`, `src/faile.cr:967`; `src/engine.cr:150-155`, `src/engine.cr:180-194`, `src/engine.cr:201`, `src/engine.cr:210-212`, `src/engine.cr:241`, `src/engine.cr:279`
-- **Problem:** Plain `Bool` fields (`@stop`, `@running` in `FaileEngine`; `@dead`, `@searching`, `@closed` in `Engine`) are read and written across separate OS execution-context threads without `Atomic` or `Mutex`.
-- **Fix:** Use `Atomic(Bool)` or guard reads/writes with the existing `@lock`.
+### 32. Saving settings without changing user/source leaves `Picker` with the old piece set and old depth
+- **Where:** `Shell#apply_settings` (`src/chessclub.cr:696-721`, `list_moved` at line 700 and `if list_moved` at line 711); `Picker` stores `@pieces` and `@depth` (`src/picker.cr:69-70, 99-100`) and uses them at `src/picker.cr:392` (`made.piece_set = @pieces` for card board images) and `src/picker.cr:161` (`Facts.of(game, @user, @fingerprints, @depth)` for card accuracy/blunders). `Shell#drive_picker` passes the new `@pieces` and `@depth` to `Window` (`src/chessclub.cr:614`).
+- **Problem:** `list_moved` (`values.user != @user || values.source != @source`) guards rebuilding `@picker`, but `Picker` also depends on `@pieces` and `@depth`:
+  - **Change only the piece set and Save:** `@pieces` becomes a new `PieceSet` (`src/chessclub.cr:706`), while `@picker` keeps drawing its cards with the old `PieceSet`. The list cards and the review window opened from them show different piece sets until user or source changes (or restart).
+  - **Change only the depth and Save:** `@picker` keeps reading cached verdicts at the old depth for its card badges (`src/picker.cr:161`), so cards show old-depth grades or none. A running `@preheat` batch (built with the old depth at `src/chessclub.cr:652`) is also only cancelled inside `if list_moved`, so background warm-up keeps spending CPU judging games at the depth the user just changed away from.
+  - **Every Save reopens `PieceSet` even when unchanged:** `PieceSet.open` calls `new` every time (`src/piece_set.cr:49-52`, never memoized), so `@pieces` is replaced on every Save. Textures already uploaded on a discarded `PieceSet` (`src/piece_set.cr:63` caches `LibCui.image_load_scaled` results in `@textures`) are never freed with `LibCui.image_destroy`, so saves leak GPU textures into CUI's image list whenever old `PieceSet` instances stop being referenced.
+- **Fix:** Capture `pieces_changed = values.pieces_name != @pieces_name` and `depth_changed = values.depth != @depth` **before** mutating `@pieces_name` and `@depth`. Only call `PieceSet.open` when `pieces_changed` (and destroy the old set's textures with `LibCui.image_destroy`, or cache one `PieceSet` per set name so instances are shared). Rebuild `@picker` — or update `Picker`'s `@pieces`/`@depth` and refresh its `Facts` — when `list_moved || pieces_changed || depth_changed`, and cancel/restart `@preheat` when `depth_changed` as well.
 
-### 9. Worker execution contexts are never shut down on navigation
-- **Where:** `src/picker.cr:27`, `src/openings.cr:84`, `src/llm.cr:88`, `src/faile.cr:348`, `src/engine.cr:159`, `src/chessclub.cr:391`
-- **Problem:** Each `Picker`, `Openings::Lookup`, `Coach`, `FaileEngine`, and `Engine` allocates its own `Fiber::ExecutionContext::Parallel`. Opening/closing games or returning from Settings (which unconditionally constructs a new `Picker`) creates new contexts without shutting down the previous ones, and re-fetches games even if nothing changed.
-- **Fix:** Reuse a shared worker context (or shut down workers in `close`), and only rebuild `Picker` in `Shell` when `user` or `source` actually changed.
-
-### 10. `Review.mover_of` assumes odd ply is always White
-- **Where:** `src/engine.cr:560` (used by `Review`, `Accuracy`, `CoachContext`, and `Window`)
-- **Problem:** `ply.odd? ? Side::White : Side::Black` is wrong for PGNs with a custom `[FEN]` header where Black moves first. Move numbering in `draw_moves` / `CoachContext.summary` has the same assumption.
-- **Fix:** Derive the mover from the game's starting side (`game.start_fen` side-to-move) instead of ply parity alone.
-
-### 11. Time-control parsing misses increment-less controls and renders `"-"` as a badge
-- **Where:** `src/game.cr:153-165`, `src/chessclub.cr:1761-1772`, `src/demo.cr:14`
+### 36. Grading and accuracy use two different probability curves, and accuracy / fallback docs overclaim
+- **Where:** `Score#expected` (`src/engine.cr:33-40`); `Review.classify` (`src/engine.cr:521-557`); `Accuracy` (`src/engine.cr:597-650`, header comment at lines 601–610); `spec/engine_spec.cr:151-152`; `README.md:21-25`; cache-version comments referring to refits (`src/cache.cr:18-19, 139`).
 - **Problem:**
-  - `Game#time_control_label` only matches `^\d+\+\d+$` and `^1\/`. Controls like `"600"` (10+0 rapid) show up as raw `"600"`, and `"-"` (unknown/unlimited, used in `DEMO_PGN`) renders as a bare `-` badge (visible in `docs/review.png`).
-  - `Window#initial_time` only matches `/^\d+\+/`, so increment-less games fall back to the largest recorded clock instead of the base control.
-- **Fix:** Handle `^\d+$` as `base` with `increment = 0`, and return `nil` (or `"unlimited"`) for `"-"` / `"?"`.
-
-### 12. `chesscom.cr` does not URL-encode usernames
-- **Where:** `src/chesscom.cr:28-29`
-- **Problem:** `username` is interpolated directly into the request URL, unlike `src/lichess.cr:18` which calls `URI.encode_path(username)`.
-- **Fix:** Use `URI.encode_path(username)` (and strip whitespace if coming from user input).
-
-### 22. `engine.poll` errors in practice games are not rescued *(fixed 2026-12-27: an engine that dies ends the game instead of the app)*
-- **Where:** `src/practice.cr:235`
-- **Problem:** Both `Engine#poll` and `FaileEngine#poll` raise `Engine::Error` if the engine dies or fails mid-search. Unlike `start_engine_turn` (which rescues `Engine::Error` into `@over`), `take_engine_turn` lets the exception propagate out of `frame` and crash the app.
-- **Fix:** Rescue `Engine::Error` in `take_engine_turn`, clear `@thinking` / `@held`, and record the message in `@over`.
-
-### 23. Practice UI checks `@thinking` instead of `waiting?` during `MOVE_DELAY` *(fixed 2026-12-27: the status line and the buttons follow whether the engine still owes a move)*
-- **Where:** `src/practice.cr:319-327`, `src/practice.cr:353`
-- **Problem:** During the 0.5-second `MOVE_DELAY` while `@held` is non-nil (`@thinking == false`, `waiting? == true`), `draw_status` flips to **"Your move"** and hides the spinner even though the engine still owes a move. `draw_controls` also keeps the **Undo** button enabled during the delay even though `undo` rejects `@held`.
-- **Fix:** Check `waiting?` instead of `@thinking` in both `draw_status` and `draw_controls`.
-
-### 24. Redundant `glide_last` calls and broken unused `backwards` branch *(fixed 2026-12-27: the unused backwards branch of the glide is gone)*
-- **Where:** `src/practice.cr:157-160`, `src/practice.cr:256-259`, `src/practice.cr:280-290`
-- **Problem:** `glide_last` is called both *before* and *after* `@game.play(move)` in `click` and `apply_held_answer`; the first call creates a `Flight` for the previous move that is immediately overwritten by the second call. Separately, the `backwards : Bool = false` parameter is never passed `true`, and if it were it would look up `piece_on(move.to)` instead of `piece_on(move.from)` after an undo.
-- **Fix:** Remove the `glide_last` calls before `@game.play(move)` and drop the unused `backwards` parameter from `glide_last`.
-
-### 25. `glide_back` skips move 1 undo (ply 2 → 0) *(fixed 2026-12-27: the undone pair flies back before the game forgets it)*
-- **Where:** `src/practice.cr:292-299`
-- **Problem:** `return if @game.ply.zero?` aborts the backwards animation when undoing from ply 2 back to the starting position, even though `@game.move_at(1)` exists. Undoing a pair also only glides the player's undone move back; the engine's undone piece snaps away immediately.
-- **Fix:** Remove the `@game.ply.zero?` early return (relying on `@game.move_at(@game.ply + 1) || return`).
+  - **Two curves for one idea.** `Score#expected` (used by `Review.judge` for `ep_loss`) is the Elo expected-score logistic `1 / (1 + 10 ** (-cp / 400.0))` and its comment calls it "the scale chess.com grades moves on". `Accuracy.win_percent` uses a different logistic, `100 / (1 + exp(-0.00368208 * cp))` (`src/engine.cr:632`). Elo expected score is not win probability (+300 cp is 0.85 by Elo formula vs ~0.75 by win%), so the move labels (`Review`) and the accuracy score (`Accuracy`) measure different quantities.
+  - **Harsh, ad-hoc accuracy curve.** `Accuracy.move` (`src/engine.cr:639-648`) combines `lost**0.7` (pawns) and `win% drop` (0–100) in one exponent (`PAWN_WEIGHT = 0.05`, `PAWN_POWER = 0.7`, `WIN_WEIGHT = 0.11`). Losing one pawn from equality (`0` → `-100` cp) scores **35.0 accuracy**, asserted in `spec/engine_spec.cr:152`. For comparison, the commonly published reverse-engineered chess.com win%-drop curve (`~103.17 * exp(-0.04354 * drop) - 0.46`) gives ~69 accuracy for the corresponding ~9-point win% drop.
+  - **Comments contradict each other.** `Accuracy`'s header says it "lands within a fraction of a point of [chess.com's model] on ordinary games" (`src/engine.cr:601-602`), then states 10 lines later that the constants were fitted on **four games of one player** with **RMSE 6.7 points, worst 16** (`src/engine.cr:609-610`). 6.7 RMSE and 16 worst error is not "a fraction of a point", and 3 nonlinear constants fitted to 4 observations will overfit.
+  - **README overpromises the fallback engine.** `README.md:25` claims Faile is "a touch weaker and slower, same verdicts, same accuracy". An engine several hundred Elo weaker searching shallower cannot return the same verdicts on positions where Stockfish sees deeper tactics; moves Stockfish grades as blunders get graded as fine by Faile.
+- **Fix:**
+  - Unify on one win-probability function (e.g. `Accuracy.win_percent` / its 0..1 form) for both `Review.judge`'s expected-points loss and `Accuracy`.
+  - Either use published win%-drop accuracy coefficients (if chess.com parity is the goal) or label accuracy explicitly as Chessclub's own curve and calibrate on a large multi-game, multi-player sample rather than four games. Update `spec/engine_spec.cr:152` and the cache `VERSION`s when the curve changes (bumping the cache version is already the established pattern).
+  - Rewrite the `Accuracy` header comment to state the real fit and error, and change README to say Faile is a built-in fallback whose verdicts approximate rather than match Stockfish's.
 
 ---
 
 ## Low / Cleanup
 
-### 13. Unreachable `"engine off"` option in the depth menu
-- **Where:** `src/chessclub.cr:163`, `src/chessclub.cr:1170-1174`
-- **Problem:** `DEPTHS = [8, 10, 12, 14, 16, 18, 20]` does not include `0`, so the `depth.zero? ? "engine off"` branch in `draw_engine_badge` is unreachable from the UI menu.
-- **Fix:** Either add `0` to `DEPTHS` or remove the dead branch.
+### 17. Monolith growth in `src/chessclub.cr` *(size updated; refactor still deferred)*
+- **Where:** `src/chessclub.cr` — now **2,091** lines: `Layout` (lines 122–181), `EvalBar` (405–458), `PieceMark` (460–493), `Shell` (495–724), `CoachFace` (726–770), `CapturedRow` (772–834), `Window` (836–2091, ~1,255 lines). `USAGE` is lines 29–97 and CLI helpers lines 188–404.
+- **Problem:** Earlier notes cited 1,811 (here) and ~1,900 (`IDEAS.md` Phase 0 #2) lines; it has kept growing while deferred. Some extractions did happen (`CoachPanel`, `TrendsScreen`, `EvalGraph` live in their own files now), but `Window` still combines analysis orchestration, what-if branch engine lifecycle and scoresheet rows, coach polling/caching, move-mark rendering and clock formatting in one class. (`IDEAS.md` Phase 0 #2.)
+- **Fix:** Extract in small pieces that each have their own tests: what-if branch state + engine (`src/what_if.cr`), pure scoresheet row/cell view models (`src/scoresheet.cr`, which also gives #10 a testable seam), `Layout` (`src/layout.cr`), then move `Window` and `Shell` into `src/review_window.cr` and `src/shell.cr` leaving `src/chessclub.cr` for `USAGE`, config resolution and `run`.
 
-### 14. Inconsistent `DEMO_PGN` termination header
-- **Where:** `src/demo.cr:15`
-- **Problem:** `[Termination "Unterminated"]` is set on the Immortal Game even though `[Result "1-0"]` and move 23 is `Be7#`. When stepping through earlier plies, `Game#outcome` reports `"Unterminated"` instead of `"White wins"` / checkmate.
-- **Fix:** Change to `"Normal"` (or remove the header).
+### 20. Long-prompt token cap can be unlocked by padding *(accepted for now)*
+- **Where:** `Proxy::Handler#cap_for` (`src/proxy.cr:191-194`); size limits in `chess?` (`src/proxy.cr:167-178`) and `MAX_PROMPT_CHARS = 80_000` (`src/proxy.cr:41`).
+- **Problem:** `cap_for` grants `max_tokens_long` (8,000) whenever `payload["messages"]?.to_json.size > long_prompt_chars` (6,000). A short prompt padded past 6,000 characters with chess-looking text unlocks the 8,000-token cap. The `chess?` filter (`about_chess?`, `src/proxy.cr:180-185`) is also only a soft regex guard: a FEN match, two SAN-shaped tokens, or two chess words pass. Accepted for now by the maintainer as low risk for a small beta.
+- **Fix:** If abuse appears, key `max_tokens_long` to the actual per-move-comments request shape (presence of `Coach::COMMENTS_QUESTION` or the ply-listing format, not just character count), tighten `cap_for` for other prompts, and note that rate limiting per IP (`DEFAULT_RATE_PER_MIN = 30`, `src/proxy.cr:18`) is the harder cost control.
 
-### 15. Dead code and duplicate logic
-- **Dead methods referencing undefined `CHUNK`:** `src/engine.cr:259-272` (`read_available`, `make_non_blocking`). Remove them.
-- **Duplicate assignment:** `src/engine.cr:151` and `155` both set `@closed = false`.
-- **Duplicated helper:** `Game#time_class` (`src/game.cr:169`) duplicates `TimeClass.of` (`src/summary.cr:45`). Call `TimeClass.of(base, increment)`.
-
-### 16. Deprecated `sleep` calls in specs
-- **Where:** `spec/engine_spec.cr:163, 184, 194, 205, 229`
-- **Problem:** Crystal emits 5 warnings: `Deprecated ::sleep. Use ::sleep(Time::Span) instead`.
-- **Fix:** Replace `sleep 0.05` with `sleep 50.milliseconds` and `sleep 0.01` with `sleep 10.milliseconds`.
-
-### 17. Monolith growth in `src/chessclub.cr`
-- **Where:** `src/chessclub.cr` (1,811 lines)
-- **Problem:** CLI parsing, widgets (`EvalBar`, `PieceMark`, `RobotFace`, `CapturedRow`), `Layout`, `Shell`, and `Window` all live in one file.
-- **Fix:** Split widgets and screens into dedicated files before adding onboarding and trends views.
-
-### 26. Practice **Resign** button is enabled on White's first move *(fixed 2026-12-27: resigning is not offered before White's first move)*
-- **Where:** `src/practice.cr:180`, `src/practice.cr:354`
-- **Problem:** `draw_controls` only disables **Resign** when `!@over.nil?`, so it looks clickable at ply 0 as White even though `resign` silently returns early when `@game.ply.zero? && @my_side.white?`.
-- **Fix:** Pass `disabled: !@over.nil? || (@game.ply.zero? && @my_side.white?)` to the button.
-
-### 27. Practice screen has no visible Back button or scoresheet auto-scroll *(partly fixed 2026-12-27: the header's back chevron, and the scoresheet now follows the move on the board)*
-- **Where:** `src/practice.cr:66-85`, `src/practice.cr:330-347`
-- **Problem:** Unlike `TrendsScreen`, `SettingsScreen`, and `Window`, `PracticeScreen` only leaves on `Escape` and offers no visible Back button. Its scoresheet (`practice-moves`) also does not auto-scroll as moves grow past `MOVES_HEIGHT` (`380`).
-- **Fix:** Add a back button to leave the practice view and scroll `practice-moves` to follow the latest ply.
-
-### 28. Empty `@user` mismatch when reviewing a practice game *(fixed 2026-12-27: the review of a practice game is told the player's name)*
-- **Where:** `src/chessclub.cr:524`, `src/chessclub.cr:538`
-- **Problem:** `Shell#drive_picker` passes `@user.presence || "you"` to `PracticeScreen`, while `Shell#drive_practice` passes raw `@user` (`""`) to `Window.new`, so the review screen loses the player label used in the practice PGN headers when no username is configured.
-- **Fix:** Pass `@user.presence || "you"` to `Window.new` in `drive_practice` as well (or share a helper).
-
-### 29. Unused `"Show strength bar"` translation key *(fixed 2026-12-27: the stale key is out of the four dictionaries)*
-- **Where:** `src/lang.cr:86`, `src/lang.cr:235`, `src/lang.cr:384`, `src/lang.cr:533`
-- **Problem:** Commit `43010c8` replaced the toggle button with a `"Strength bar"` checkbox, leaving `"Show strength bar"` unused in all four translation dictionaries.
-- **Fix:** Remove the stale entries from `src/lang.cr`.
-
-### 30. Practice specs do not cover delay, mid-turn resignation, or glide state *(fixed 2026-12-27: specs for the delay, the resignation and the glide)*
-- **Where:** `spec/practice_spec.cr`
-- **Problem:** Updating `PracticeFixtures.drive` to wait on `waiting?` adds ~0.5s per call, but there are no specs yet verifying that `waiting?` stays true during `MOVE_DELAY`, that resigning during the engine's turn prevents another move, or that `flight` is set properly on play and undo (including ply 2 → 0).
-- **Fix:** Add targeted specs for those cases in `spec/practice_spec.cr`.
+### 41. Time-class labels disagree with chess.com on 10-minute games, and Lichess misses bare controls
+- **Where:** `TimeClass.of` (`src/summary.cr:44-55`); `Game#time_control_label` (`src/game.cr:176-186`); `Chesscom` `Summary` construction (`src/chesscom.cr:64`); `Lichess.time_class_of` (`src/lichess.cr:105-115`).
+- **Problem:** (Reconciles the unnumbered "Left as found" footnote that used to sit at the bottom of this file — now tracked with a number and current lines.)
+  - **Class mismatch on 600s controls.** `TimeClass.of` calls anything with estimated total `< 780` seconds `blitz`, so `TimeClass.of(600, 0)` is `"blitz"`. Chess.com's API calls a 600-second control `"rapid"`, and `Chesscom` uses the API's `time_class` directly (`src/chesscom.cr:64`). So one 10+0 chess.com game has `Summary#time_class == "rapid"` (grouped under rapid in Trends and the picker filter) while its review header badge prints `"10+0 blitz"` via `Game#time_control_label` (`src/game.cr:180`). Lichess `Summary` uses `TimeClass.of` (`src/lichess.cr:111`), so 10+0 lichess games are filed under `blitz` too.
+  - **Bare integer controls on Lichess.** `Lichess.time_class_of` matches only `/^(\d+)\+(\d+)$/` (`src/lichess.cr:110`), returning `"?"` for a bare `"600"` header even though `Game#time_control_label` accepts bare seconds (`src/game.cr:176`).
+- **Fix:** Pick one source of truth for a game's class: where `Summary#time_class` is known, pass it (or the source's `time_class`) into the review label instead of recomputing with different thresholds; if computing from `TimeControl` everywhere, use boundaries that match the site(s) intentionally and document them. Make `Lichess.time_class_of` accept `/^(\d+)(?:\+(\d+))?$/` with increment defaulting to 0. Add specs for `"600"`, `"600+0"` and `"300+2"` covering both `Game#time_control_label` and `Summary#time_class`.
 
 ---
 
-## Proxy (`src/proxy.cr`, uncommitted)
+## Not a bug / left as found on purpose
 
-### 18. Rate limiter ignores reverse-proxy client IP headers
-- **Where:** `src/proxy.cr:209-215` (`client_ip`)
-- **Problem:** `client_ip` only reads `request.remote_address`. Behind Caddy, nginx, or Cloudflare, every user shares the reverse proxy's address (e.g. `127.0.0.1`), so the per-IP `rate_per_min` limit becomes a single global cap across all users.
-- **Fix:** Add an opt-in `--trust-proxy` flag (or config option) that reads the first IP from `X-Forwarded-For` / `CF-Connecting-IP` when deployed behind a trusted reverse proxy.
+- **#13. Unreachable `"engine off"` option in the depth menu** — *not a bug (maintainer decision from pass 3, confirmed still applicable):* depth `0` is reachable via `--depth 0`, the YAML config file, and the settings screen depth input (`src/settings.cr:228-231` clamps to `0..20`). `DEPTHS` (`src/chessclub.cr:186`) is the menu's depth presets only, and `draw_engine_badge` (`src/chessclub.cr:1633`) labels the button `"engine off"` whenever `@depth` is 0. (Kept ID #13 for reference.)
+- **`Engine#stop_searching` sleep placement** — `src/engine.cr:214-224` (line 221: `sleep 5.milliseconds unless @searching.get`): raised in review as a suspected inverted `if`/`unless`; maintainer stated it is intentional because moves were too fast. Left as found by maintainer decision. (Separate, unaffected pacing mechanism for engine moves in practice: `MOVE_DELAY = 0.5.seconds` holding `@held`, `src/practice.cr:38, 430`.)
 
-### 19. Clients can re-enable hidden reasoning/thinking
-- **Where:** `src/proxy.cr:94-97`
-- **Problem:** Reasoning is only disabled when `payload["thinking"]? || payload["reasoning"]?` is absent. A client can send `"thinking": {"type": "enabled"}` (or `"reasoning": {"effort": "high"}`) and burn the entire output-token cap on hidden thinking tokens.
-- **Fix:** Unconditionally force `"reasoning"` / `"thinking"` off on the public relay (unless intentionally allowed by a server flag).
+---
 
-### 20. Long-prompt token cap can be unlocked by padding
-- **Where:** `src/proxy.cr:147-150` (`cap_for`)
-- **Problem:** `cap_for` grants `max_tokens_long` (8,000 tokens) whenever `payload["messages"].to_json.size > long_prompt_chars` (6,000 chars). A short prompt padded with chess words past 6,000 characters unlocks the full 8,000-token output cap.
-- **Fix:** Low risk for a small beta; if abused, tighten the trigger to match the actual per-move-comments shape (e.g. presence of the `COMMENTS_QUESTION` / ply-listing markers or a higher/tighter cap).
+## Fixed (archive)
+
+Verified against the tree on 2026-12-28 unless an older fix commit is named. Original IDs preserved.
+
+### High (fixed)
+
+- **#31. Engine death mid-run raises unrescued `Engine::Error`** — **Fixed 2026-12-28.** `Analyst` now has `error : String?` and catches `Engine::Error` in both `start` and `poll`, closing the engine and finishing the run (`src/engine.cr`). `Window` routes analysis errors through `fail_analysis` (`src/chessclub.cr`); `Trends::Batch#poll` and `#step` record `analyst.error` into `@note` and call `finish` so background warm-up and `--preheat` exit cleanly (`Preheat.run` returns 1) (`src/trends.cr`). What-if `evaluate`/`poll`, puzzle `attempt`/`drive_attempt` and practice `drive_bar`/`update_bar` rescue `Engine::Error` and reset thinking/branch/bar state. Specs in `spec/engine_spec.cr` and `spec/trends_spec.cr`.
+
+- **#1. Settings "back" button does nothing** — **Fixed.** The header back chevron sets `back = true` and `frame` returns `:back` (`src/settings.cr:86, 177`).
+- **#2. Saving settings crashes on non-string YAML values** — **Fixed.** `require "yaml"` is explicit (`src/settings.cr:1`), and `SettingsScreen.save_config` merges `Hash(String, YAML::Any)` keeping existing non-string `YAML::Any` values untouched (`src/settings.cr:236-249`).
+- **#3. Analysis cache key drops `base_url` and ignores language** — **Fixed in `721b880`.** `open_the_conversation` passes model and `base_url` as separate values plus `Lang.code` and `@user` (`src/chessclub.cr:1439-1440`), and `AnalysisCache.key` hashes `VERSION`, `model`, `base_url`, `lang`, `user`, game and depth (`src/cache.cr:26, 38-41`). No pipe-splitting remains.
+- **#4. Fixed-buffer `copy_to` can crash with `IndexError`** — **Crash fixed.** Settings `buffer_of` truncates to `{text.bytesize, BUF - 1}.min` on a UTF-8 boundary before `copy_to` (`src/settings.cr:278-284`); the coach copy buffer moved to `CoachPanel#fill_copy_buffer` and grows its `Bytes` to fit the text before copying (`src/coach_panel.cr:188-197`), so `copy_to` no longer overflows. (Its remaining no-NUL-left edge case is also fixed — see #40 below.)
+- **#5. First run with no args or `user` config calls `abort`** — **Fixed.** A bare launch with empty `@user` sets `@onboarding = true` and shows `welcome_settings` (`src/chessclub.cr:514-520, 672-687`) instead of exiting.
+- **#6. `Engine#close` can hang indefinitely** — **Fixed.** `close` sends `quit`, waits up to 2s, sends `terminate` (1s), then `terminate(graceful: false)` (`src/engine.cr:241-264`).
+- **#7. `Process.new` uses `shell: true` for the engine command** — **Fixed.** `Engine#initialize` runs `Process.parse_arguments(command)` and `Process.new(program, arguments, input: :pipe, output: :pipe, error: :close)` directly, no shell (`src/engine.cr:160-172`).
+- **#8. Unsynchronized flags shared across `ExecutionContext::Parallel` threads** — **Fixed.** `Engine`'s `@dead`, `@closed` and `@searching` are `Atomic(Bool)` (`src/engine.cr:142-144`); `FaileEngine`'s `@stop` and `@running` are `Atomic(Bool)` (`src/faile.cr:322, 351`), and search results/errors cross via `@lock` (`src/faile.cr:369-397`). `FaileEngine#@closed` is still a plain `Bool` (`src/faile.cr:352`) but is only read and written on the caller thread (`evaluate` at line 366 and `close` at line 401), never on `@worker`.
+
+### Medium (fixed)
+
+- **#11. Time-control parsing misses increment-less controls and renders `"-"` as a badge** — **Fixed.** `Game#time_control_label` matches `/^(\d+)(?:\+(\d+))?$/` and returns `nil` for `"-"`/`"?"` placeholders (`src/game.cr:171-186`), and `Window#initial_time` matches `/^(\d+)(?:\+\d+)?$/` for the base seconds (`src/chessclub.cr:2048`). (How `"600"` is classed as blitz vs rapid is separate — #41.)
+- **#12. `chesscom.cr` does not URL-encode usernames** — **Fixed.** URLs use `URI.encode_path(username.strip)` (`src/chesscom.cr:35`).
+- **#18. Rate limiter ignores reverse-proxy client IP headers** — **Fixed.** `--trust-proxy` flag (`src/proxy_main.cr:11, 29, 64`) enables reading `X-Forwarded-For` (first entry) / `CF-Connecting-IP` only when explicitly enabled; otherwise uses `request.remote_address` (`src/proxy.cr:262-273`).
+- **#19. Clients can re-enable hidden reasoning/thinking** — **Fixed.** `payload["reasoning"]` (`effort: none`) and `payload["thinking"]` (`type: disabled`) are forced unconditionally (`src/proxy.cr:111-112`).
+- **#21. Resigning during the engine's turn lets the engine play and overwrite `@over`** — **Fixed 2026-12-27.** Resigning drops held/thinking state and `apply_held_answer` returns when `@over` is set; spec `"does not let the engine answer a resignation"` (`spec/practice_spec.cr:139`).
+- **#22. `engine.poll` errors in practice games are not rescued** — **Fixed 2026-12-27** for `take_engine_turn` (`src/practice.cr:417-422`); spec `"ends the game when the engine dies, instead of the app"` (`spec/practice_spec.cr:158`). (Other screens/paths are covered under #31 below.)
+- **#23. Practice UI checks `@thinking` instead of `waiting?` during `MOVE_DELAY`** — **Fixed 2026-12-27.** Status and controls use `waiting?` (`src/practice.cr:716` etc.).
+- **#24. Redundant `glide_last` calls and broken unused `backwards` branch** — **Fixed 2026-12-27.** Glide runs on play/undo with the unused `backwards` branch removed.
+- **#25. `glide_back` skips move 1 undo (ply 2 → 0)** — **Fixed 2026-12-27.** Spec `"animates the undo of the opening pair"` (`spec/practice_spec.cr:210`).
+- **#26. Practice Resign button is enabled on White's first move** — **Fixed 2026-12-27.** Resign disabled before the player has moved and once the game is over.
+- **#27. Practice screen has no visible Back button or scoresheet auto-scroll** — **Reconciled from "partly fixed" to Fixed.** Both reported parts are now present: the header's back chevron (`src/practice.cr:144`, returning `:back` at `src/practice.cr:174`) and scoresheet auto-scroll (`follow_movesheet` at `src/practice.cr:614-621`, called from `frame` at `src/practice.cr:170`).
+- **#33. `at_exit { close }` retains every `Engine` until exit** — **Fixed 2026-12-28.** Replaced per-instance `at_exit` closures with a `Set(Engine)` registry guarded by a `Mutex` and one process-wide `at_exit` (`Engine.live_count` for checks); `close` removes the engine from the registry (`src/engine.cr`). Spec `"keeps only live engines in the process exit registry (#33)"` in `spec/engine_spec.cr`.
+- **#34. Practice → review handoff leaves practice engine running** — **Fixed 2026-12-28.** Added `PracticeScreen#release_engine` (closes and nils `@engine` and clears turn/bar flags without ending the screen); `Shell#drive_practice` calls it on the `take_review_pgn` handoff (`src/practice.cr`, `src/chessclub.cr`). Spec in `spec/bugfixes_spec.cr`.
+- **#35. `Engine#read_lines` pipe line framing** — **Fixed 2026-12-28.** Incomplete trailing bytes after the last newline are kept in `@carry` until the next batch (byte-exact, UTF-8 safe), and lines after `bestmove` in the same batch are drained without mutating the finished search (`src/engine.cr`). Spec with partial chunks and a split multi-byte UTF-8 char in `spec/engine_spec.cr`.
+- **#37. Verdict cache determinism and transposition tables** — **Fixed 2026-12-28.** Added `EngineBase#new_game` (`Engine` sends `ucinewgame`, `FaileEngine` clears `@tt` under `@lock`); `Analyst#start` calls it once per analyzed game, so `Window` and `Batch` judge every game on cold TT (`src/engine.cr`, `src/faile.cr`). Bumped `VerdictsCache::VERSION` to 2 (`src/cache.cr`). Spec asserting `ucinewgame` per game in `spec/engine_spec.cr`.
+
+### Low / Proxy (fixed)
+
+- **#14. Inconsistent `DEMO_PGN` termination header** — **Fixed.** `DEMO_PGN` now sets `[Termination "Normal"]` (`src/demo.cr:15`).
+- **#15. Dead code and duplicate logic** — **Fixed.** `read_available` / `make_non_blocking` / `CHUNK` are gone from `src/engine.cr`, the duplicate assignment in `Engine#initialize` is gone, and `Game` calls `TimeClass.of` (`src/game.cr:180`) instead of its own `time_class` helper.
+- **#16. Deprecated `sleep` calls in specs** — **Fixed.** No numeric `sleep` calls remain in `spec/`; `crystal spec` runs without `sleep` deprecation warnings.
+- **#28. Empty `@user` mismatch when reviewing a practice game** — **Fixed 2026-12-27.** `drive_practice` passes `@user.presence || "you"` to `Window.new` (`src/chessclub.cr:593`).
+- **#29. Unused `"Show strength bar"` translation key** — **Fixed.** Key removed from all dictionaries in `src/lang.cr` (verified by grep and the `Lang` key-parity spec).
+- **#30. Practice specs do not cover delay, mid-turn resignation, or glide state** — **Fixed 2026-12-27.** Covered by `spec/practice_spec.cr` (`"does not let the engine answer a resignation"` line 139, `"ends the game when the engine dies, instead of the app"` line 158, `"keeps the delay before the engine's move, and plays it after"` line 183, `"animates the undo of the opening pair"` line 210).
+
+- **#38. Engine spawned on a cache hit** — **Fixed 2026-12-28.** `Window#start_analysis` resolves `Trends::Identity.of` first, checks `VerdictsCache.load` by identity fingerprint/depth and returns without calling `EngineBase.build` on a hit (`src/chessclub.cr`). Spec with `CHESSCLUB_STOCKFISH=false` asserting no engine was spawned and cached verdicts loaded (`spec/bugfixes_spec.cr`).
+- **#39. Non-atomic cache writes** — **Fixed 2026-12-28.** Added `CacheIO.write` writing to `"#{path}.tmp.#{Process.pid}"` and `File.rename` onto the destination with temp cleanup in `ensure`; all three cache `save` methods use it (`src/cache.cr`). Specs in `spec/cache_spec.cr`.
+- **#40. Copy buffer loses its last byte at exact capacity** — **Fixed 2026-12-28.** `CoachPanel#fill_copy_buffer` sizes for `text.bytesize + 1` so a NUL byte always follows the text (`src/coach_panel.cr`). Spec covering 16,383/16,384/16,385-byte strings ending in a multi-byte UTF-8 character in `spec/bugfixes_spec.cr`.

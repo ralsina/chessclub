@@ -260,7 +260,20 @@ module Chessclub
         @engine = engine
       end
       @thinking = true
-      engine.evaluate(@puzzle_game.position.fen, @depth.clamp(1, engine.max_depth))
+      begin
+        engine.evaluate(@puzzle_game.position.fen, @depth.clamp(1, engine.max_depth))
+      rescue ex : Engine::Error
+        fail_attempt(ex.message)
+      end
+    end
+
+    private def fail_attempt(message : String?) : Nil
+      @engine.try(&.close)
+      @engine = nil
+      @thinking = false
+      @attempt_move = nil
+      @puzzle_game = fresh_game
+      @last_note = message
     end
 
     private def drive_attempt(screen : Cui::Frame) : Nil
@@ -268,9 +281,13 @@ module Chessclub
       return unless engine && @thinking
 
       screen.request_frames
-      if evaluation = engine.poll
-        @thinking = false
-        judge_attempt(evaluation)
+      begin
+        if evaluation = engine.poll
+          @thinking = false
+          judge_attempt(evaluation)
+        end
+      rescue ex : Engine::Error
+        fail_attempt(ex.message)
       end
     end
 
