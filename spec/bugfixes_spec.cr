@@ -374,3 +374,115 @@ module Chessclub
     end
   end
 end
+
+module Chessclub
+  class Window
+    def test_cache_batch(key : String, summary : String, comments : Hash(Int32, String)) : Nil
+      @cache_key = key
+      @summary_text = summary
+      take_into_cache(comments)
+    end
+
+    def test_what_if_note_for(branch : Game, at_ply : Int32) : String?
+      @branch = branch
+      @branch_at = at_ply
+      what_if_text
+    end
+
+    def test_balloon_with_comments(comments : Hash(Int32, String), ply : Int32) : {String, Bool}?
+      @coach_comments = comments
+      @game.goto(ply)
+      balloon_text
+    end
+  end
+
+  describe "LLM cache and what-if grounding" do
+    it "only writes complete comment batches to the persistent cache" do
+      game = Game.load("1. e4 e5 2. Nf3 Nc6 1-0")
+      game.headers["Opening"] = "King's Pawn"
+      key = "grounding-cache-#{Random.new.hex(8)}"
+      cache_path = File.join(AnalysisCache.dir, "#{key}.json")
+      window = Window.new(game, PieceSet.open(PieceSet::BUNDLED), 0, nil)
+      begin
+        # Partial batch (2 of 4 moves) must not be cached, so it cannot
+        # shadow real comments on later sessions.
+        window.test_cache_batch(key, "summary", {1 => "one", 2 => "two"})
+        AnalysisCache.load(key).should be_nil
+        File.file?(cache_path).should be_false
+
+        # A complete batch is written and read back intact.
+        full = {1 => "one", 2 => "two", 3 => "three", 4 => "four"}
+        window.test_cache_batch(key, "summary", full)
+        cached = AnalysisCache.load(key) || raise "complete batch cached"
+        cached.summary.should eq("summary")
+        cached.comments.should eq(full)
+      ensure
+        window.close
+        File.delete?(cache_path)
+      end
+    end
+
+    it "labels each what-if move with its own mover rather than calling them all the player's" do
+      game = Game.load("1. e4 e5 1-0")
+      game.headers["White"] = "anna"
+      game.headers["Black"] = "erik"
+      branch = Game.new(start_fen: game.position.fen)
+      e4 = branch.position.from_uci("e2e4") || raise "e4 legal"
+      branch.play(e4)
+      e5 = branch.position.from_uci("e7e5") || raise "e5 legal"
+      branch.play(e5)
+
+      game.headers["Opening"] = "King's Pawn"
+      window = Window.new(game, PieceSet.open(PieceSet::BUNDLED), 0, nil, user: "erik")
+      begin
+        note = window.test_what_if_note_for(branch, 0) || raise "what-if note"
+        note.should contain("e4 (White), e5 (Black)")
+        note.should_not contain("they played instead")
+      ensure
+        window.close
+      end
+    end
+
+    it "drives echoed-tag parse output through full coverage, caching and the balloon" do
+      moves = ["e4", "e5", "Nf3", "Nc6"]
+      raw = "1| e4 (you) — seizes space.\n" \
+            "2| e5 (opponent) — counters in the centre.\n" \
+            "3| Nf3(you): develops.\n" \
+            "4| Nc6(opponent): guards e4.\n"
+      comments = Coach.parse_comments(raw, moves)
+      Coach.full_coverage?(comments, moves).should be_true
+      comments.each_value(&.should_not(contain("—")))
+
+      game = Game.load("1. e4 e5 2. Nf3 Nc6 1-0")
+      game.headers["Opening"] = "King's Pawn"
+      key = "echo-tag-cache-#{Random.new.hex(8)}"
+      cache_path = File.join(AnalysisCache.dir, "#{key}.json")
+      window = Window.new(game, PieceSet.open(PieceSet::BUNDLED), 0, nil, user: "erik")
+      begin
+        # Balloon text on each ply is the clean note, with no echoed tag
+        # and no leading dash left over.
+        (1..4).each do |ply|
+          entry = window.test_balloon_with_comments(comments, ply)
+          entry.should_not be_nil
+          text, markdown = entry || raise "balloon entry"
+          markdown.should be_true
+          text.should_not contain("(you)")
+          text.should_not contain("(opponent)")
+          text.should_not start_with("—")
+        end
+        (window.test_balloon_with_comments(comments, 1) || raise "ply 1")[0].should eq("seizes space.")
+        (window.test_balloon_with_comments(comments, 2) || raise "ply 2")[0].should eq("counters in the centre.")
+        (window.test_balloon_with_comments(comments, 3) || raise "ply 3")[0].should eq("develops.")
+        (window.test_balloon_with_comments(comments, 4) || raise "ply 4")[0].should eq("guards e4.")
+
+        # Full tagged-free set is eligible for the persistent cache and
+        # round-trips clean.
+        window.test_cache_batch(key, "ok", comments)
+        (AnalysisCache.load(key) || raise "cached").comments.should eq(comments)
+      ensure
+        window.close
+        File.delete?(cache_path)
+      end
+    end
+  end
+end

@@ -6,8 +6,8 @@ require "./game"
 module Chessclub
   # The coach's pre-cooked answers for one game, cached under the user's
   # cache directory: reviewing the same game again costs nothing — the
-  # summary and the per-move comments come back instantly, the engine
-  # still runs live because it answers to the depth menu.
+  # summary and the per-move comments come back instantly instead of
+  # asking the coach endpoint again.
   module AnalysisCache
     # Bumped when the keys change or what the answers are made from
     # does: v4 added the player, because the same game coached for
@@ -25,7 +25,14 @@ module Chessclub
     # their grades, so the advice rests on them.
     # 11: per-move accuracy switched to Lichess's published curve, so
     # cached answers quoting the old accuracy are stale.
-    VERSION = 11
+    # 12: the summary is grounded in the player's side with ownership
+    # tags too, and comments keep line numbers/monotonic SAN positions
+    # rather than jumping to the first matching SAN — old cached
+    # summaries/comments with wrong-side attributions must not replay.
+    # 13: comment parser no longer re-files in-range line numbers to a
+    # mentioned SAN's ply and strips echoed (you)/(opponent)/(W)/(B) tags
+    # that leaked into v12 cached balloons.
+    VERSION = 13
 
     record Cached, summary : String, comments : Hash(Int32, String)
 

@@ -182,7 +182,7 @@ module Chessclub
   end
   # The coach's opening question, asked behind the scenes once the game
   # has been judged.
-  SUMMARY_QUESTION = "Summarize this game for the player: how it went, which of the moments listed decided it, and one concrete thing to practise next time — named as a habit, not a platitude. A few sentences."
+  SUMMARY_QUESTION = "Summarize this game for the player described in the context (or for the spectator, if the context says spectator): how it went, which moments — and whose moves, yours or your opponent's — decided it, and one concrete thing to practise next time — named as a habit, not a platitude. A few sentences. Never attribute an opponent's move to the player."
   # The depths the engine menu offers.
   DEPTHS = [8, 10, 12, 14, 16, 18, 20]
 
@@ -1413,12 +1413,11 @@ module Chessclub
       @moments = compute_moments
     end
 
-    # The comments batch joins the cache once the summary is in too. A
-    # failed batch arrives as an empty hash: caching that would shadow
-    # the game's real comments forever, so only full batches are
-    # written.
+    # The comments batch joins the cache once the summary is in too, and
+    # only when it covers every move of the game: a partial or collided
+    # batch would otherwise shadow the game's real comments forever.
     private def take_into_cache(comments : Hash(Int32, String)) : Nil
-      return unless comments.present?
+      return unless @game.moves.present? && Coach.full_coverage?(comments, @game.moves)
 
       key = @cache_key || return
       summary = @summary_text || return
@@ -1484,7 +1483,7 @@ module Chessclub
         return
       end
 
-      summary = CoachContext.summary(@game, @judgements)
+      summary = CoachContext.summary(@game, @judgements, @user.empty? ? nil : @user)
       coach.seed(SUMMARY_QUESTION, summary)
       # The comments get the fullest picture: per-ply facts and, for the
       # moves worth regretting, the line the engine wanted instead.
@@ -1798,10 +1797,18 @@ module Chessclub
     private def what_if_text : String?
       return unless branch = @branch
 
+      # The viewer physically clicked moves for BOTH sides on a what-if
+      # line: label by colour, never call a White try "your opponent".
+      tried = (0...branch.size).map do |index|
+        san = branch.moves[index]
+        side = Review.mover_of(index + 1, branch.white_moves_first?)
+        "#{san} (#{side.white? ? "White" : "Black"})"
+      end
+
       String.build do |io|
-        io << "\nThe player is exploring a what-if: from move #{@branch_at} (the game played #{where_it_left(@game)}) they played instead: #{branch.moves.join(", ")}."
+        io << "\nThe player is exploring a what-if: from move #{@branch_at} (the game played #{where_it_left(@game)}), these moves were tried on the what-if line, each with its mover: #{tried.join(", ")}."
         if evaluation = branch_eval_at(board_state)
-          io << " The engine rates the what-if position #{evaluation.score}"
+          io << " The engine rates the what-if position #{evaluation.score} (from White's point of view)"
           if line = evaluation.lines.first?
             if best = branch.position.from_uci(line.move)
               io << ", its best move there is #{San.of(branch.position, best)}"

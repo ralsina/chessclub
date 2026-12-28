@@ -23,9 +23,20 @@ module Chessclub
     # The rules the coach answers under, whatever the client asked for.
     # A small model loses its way in a long answer and starts inventing:
     # two sentences, about the move that was played, from the facts the
-    # engine gave.
+    # engine gave. Applied to ordinary review/trends chat; per-move
+    # comments get their own list rules and practice opponents keep
+    # their own persona (they have no grades or tags to quote).
     HOUSE_RULES = <<-RULES
-      Answer in at most one or two short sentences. No greetings, no enthusiasm, no exclamation marks. Ground every statement in the engine's facts: the evaluation, the grade, the pieces and the lines the engine gave. The advice must come from the moments and grades listed, and must be one concrete habit, not a platitude. The moves in the context are marked "you" and "opponent": a move marked "you" is the player's own and is called "your move", a move marked "opponent" is theirs and is called "your opponent's move".
+      Answer in at most one or two short sentences. No greetings, no enthusiasm, no exclamation marks. Ground every statement in the engine's facts: the evaluation, the grade, the pieces and the lines the engine gave. The advice must come from the moments and grades listed, and must be one concrete habit, not a platitude. When moves are marked (you)/(opponent), a (you) move is the player's own (call it "your move") and an (opponent) move is the opponent's; when moves are marked (W)/(B) for a spectator, speak about White and Black and never call a move "yours".
+      RULES
+    # Markers matched against the client's prompts so each kind of call
+    # gets rules that agree with it instead of fighting its format.
+    # Cross-checked against Coach::COMMENTS_QUESTION and
+    # PracticeScreen::OPPONENT_SYSTEM in proxy specs.
+    COMMENTS_MARKER      = "Write one short coaching comment for every move"
+    PRACTICE_MARKER      = "You are the opponent in a friendly game"
+    COMMENTS_HOUSE_RULES = <<-RULES
+      Output a plain-text list only: no markdown, bullets, intro or closing lines. One short sentence per move line. Copy each input line's exact "ply|" prefix and keep the input's order. A line tagged (you) is the player's own move (write "you" or "your"); a line tagged (opponent) is the opponent's move (write "your opponent" or "their", never "you"); if tagged (W) or (B) use White or Black and never "you".
       RULES
     WINDOW = 60.seconds
     # How long the relay keeps asking z.ai again after an "overloaded"
@@ -125,9 +136,11 @@ module Chessclub
         send_json(context, 502, {"error" => {"message" => "upstream request failed: #{ex.message}"}})
       end
 
-      # The house rules, in the system prompt: appended to the one the
-      # client sent, or put there when it sent none.
+      # The rules for this kind of call, in the system prompt: appended
+      # to the one the client sent, or put there when it sent none. The
+      # practice opponent keeps its own persona untouched.
       private def apply_house_rules(payload : Hash(String, JSON::Any)) : Nil
+        rules = house_rules_for(payload) || return
         messages = payload["messages"]?
         return unless messages
 
@@ -137,7 +150,7 @@ module Chessclub
         list.each do |message|
           if !added && message["role"]?.try(&.as_s) == "system"
             content = message["content"]?.try(&.as_s) || ""
-            content = "#{content}\n\n#{HOUSE_RULES}" unless content.includes?(HOUSE_RULES)
+            content = "#{content}\n\n#{rules}" unless content.includes?(rules)
             shaped << JSON.parse(%({"role": "system", "content": #{content.to_json}}))
             added = true
           else
@@ -145,9 +158,17 @@ module Chessclub
           end
         end
         unless added
-          shaped.unshift(JSON.parse(%({"role": "system", "content": #{HOUSE_RULES.to_json}})))
+          shaped.unshift(JSON.parse(%({"role": "system", "content": #{rules.to_json}})))
         end
         payload["messages"] = JSON::Any.new(shaped)
+      end
+
+      private def house_rules_for(payload : Hash) : String?
+        text = payload["messages"]?.try(&.to_s) || ""
+        return if text.includes?(PRACTICE_MARKER)
+        return COMMENTS_HOUSE_RULES if text.includes?(COMMENTS_MARKER)
+
+        HOUSE_RULES
       end
 
       # The request's JSON object; nil once its complaint is answered.
@@ -186,9 +207,12 @@ module Chessclub
         text.scan(CHESS_WORD).size >= 2
       end
 
-      # The answer's cap: the long one for a long prompt, the tight one
-      # for everything else.
+      # The answer's cap: the long one for per-move comments (however
+      # short the game) and for a long prompt, the tight one otherwise.
       private def cap_for(payload : Hash) : Int32
+        text = payload["messages"]?.try(&.to_s) || ""
+        return @config.max_tokens_long if text.includes?(COMMENTS_MARKER)
+
         size = payload["messages"]?.try(&.to_json.size) || 0
         size > @config.long_prompt_chars ? @config.max_tokens_long : @config.max_tokens
       end

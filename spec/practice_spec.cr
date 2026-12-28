@@ -242,3 +242,60 @@ module Chessclub
     end
   end
 end
+
+module Chessclub
+  class PracticeScreen
+    def test_remark_prompt : String?
+      @remark_prompt
+    end
+
+    def test_seed_remark(text : String?) : Nil
+      @remark_prompt = text
+    end
+  end
+
+  describe "practice remark attribution" do
+    it "records whose move a remark is about at play time, and gives resignation its own prompt" do
+      ENV["CHESSCLUB_STOCKFISH"] = PracticeFixtures.engine_stub
+      sut = PracticeFixtures.screen
+      begin
+        PracticeFixtures.click(sut, "e2", "e4")
+        # The human's own move is described to the opponent as the human's.
+        (sut.test_remark_prompt || raise "no prompt").should contain("The human just played e4")
+
+        PracticeFixtures.drive(sut)
+        last_san = sut.game.moves.last
+        # After the engine's reply it is White's turn (`side_to_move` ==
+        # White for a White player) — the exact state where resign used
+        # to misattribute the human's last move to the opponent.
+        sut.game.position.side_to_move.should eq(Side::White)
+        prompt = sut.test_remark_prompt || raise "no engine-move prompt"
+        prompt.should contain("Your move #{last_san}")
+        prompt.should contain("why you played it")
+
+        sut.resign
+        sut.test_remark_prompt.should eq(PracticeScreen::RESIGN_REMARK_QUESTION)
+        (sut.test_remark_prompt || raise "no resign prompt").should_not contain("why you played it")
+      ensure
+        sut.close
+        ENV["CHESSCLUB_STOCKFISH"] = nil
+      end
+    end
+
+    it "drops an unspoken pending remark when a pair is undone" do
+      ENV["CHESSCLUB_STOCKFISH"] = PracticeFixtures.engine_stub
+      sut = PracticeFixtures.screen
+      begin
+        PracticeFixtures.click(sut, "e2", "e4")
+        PracticeFixtures.drive(sut)
+        sut.test_seed_remark("stale remark about undone move")
+        sut.undo
+        sut.game.size.should eq(0)
+        sut.test_remark_prompt.should be_nil
+      ensure
+        sut.close
+        ENV["CHESSCLUB_STOCKFISH"] = nil
+      end
+    end
+  end
+end

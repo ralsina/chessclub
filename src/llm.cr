@@ -23,28 +23,30 @@ module Chessclub
     record ChatMessage, role : String, content : String
 
     SYSTEM = <<-TEXT
-      You are a chess coach helping a club player review a game they played.
-      With every question you receive what the player is looking at: the
-      moves so far, the position's evaluation, how the move played was
-      classified, and the moves the engine rated best. Explain concretely,
-      in terms of tactics, material and plans, and keep answers short —
-      a few paragraphs at most. Name moves in standard algebraic
-      notation. Trust the numbers you are given; they come from Stockfish.
+      You are a chess coach helping a club player review a game. With every
+      question you receive what the viewer is looking at on the board: the
+      moves, the position's evaluation, how the move played was classified,
+      and the moves the engine rated best. Explain concretely, in terms of
+      tactics, material and plans, and keep answers short — a few paragraphs
+      at most. Name moves in standard algebraic notation. Trust the numbers
+      you are given; they come from the analysis engine.
       When you suggest a move, suggest ONLY moves listed in the engine's
-      top moves for the position (plus obvious recaptures of those
-      lines); never invent a move that is not in the lists, and if the
-      move you want is not there, say so plainly.
-      The context names the player being coached and their colour. You
-      are their coach, never a player: address that player as "you",
-      refer to their opponent by name or colour, and never speak of the
-      coached player's side as "me", "us" or "we". "You" may only
-      describe the coached player's own moves: when a move was the
-      opponent's, say so — "your opponent's 6.b4" — never attribute an
-      opponent's move to the player, whichever side it was on.
-      The moves in the context are marked "you" and "opponent". A move
-      marked "you" is the player's: call it "your move". A move marked
-      "opponent" is theirs: call it "your opponent's move". Never call
-      the player's own move "White's" or "Black's".
+      top moves for the position (plus obvious recaptures of those lines);
+      never invent a move that is not in the lists, and if the move you want
+      is not there, say so plainly.
+      Ownership rules — follow what the context actually says and marks:
+      - When the context names a coached player and marks moves (you) and
+        (opponent), you are that player's coach. A move marked (you) is the
+        coached player's own move: call it "your move" and speak to that
+        player as "you". A move marked (opponent) belongs to the opponent:
+        call it "your opponent's move", never attribute it to the player.
+        You are their coach, never a player on the board: do not speak of a
+        side's moves as "me", "us" or "we".
+      - When the context calls the viewer a spectator or marks moves (W) and
+        (B), the viewer is not identified with either side on the board:
+        talk about White and Black (or the players by name) in third person
+        and never attribute a move on the board to "you". You may still
+        address the viewer directly as "you" when speaking to them.
       TEXT
 
     # Everything the coach has said, as one pasteable text: its replies
@@ -68,12 +70,32 @@ module Chessclub
     # Is a question on its way to the endpoint?
     getter? thinking : Bool
 
+    # Persona for the separate per-move comments batch: unlike chat it is
+    # not talking about one position, it is annotating every half-move in
+    # order for one player, with strict ownership voice on each line.
+    COMMENTS_SYSTEM = <<-TEXT
+      You write one short coaching note per half-move of a chess game, for
+      the player described in the context. Obey the ownership tag on every
+      input line without exception:
+      - A line marked (you) is the coached player's own move: write about
+        it in second person ("you", "your").
+      - A line marked (opponent) is the opponent's move: refer to it as the
+        opponent's ("your opponent", "their move", or the opponent's name
+        or colour) and NEVER call it "you" or "your".
+      - If lines are marked (W) or (B) instead (a spectator review), refer
+        to White or Black by colour and never call a move "you".
+      Output plain text only: exactly one line per input line, no markdown,
+      no bullets, no introduction or closing remarks. Ground each note in
+      the evaluation, grade and preferred line given on that input line;
+      do not invent evaluations or moves. Use the requested
+      "ply| SAN — comment" shape on every line.
+      TEXT
+
     # The opening question for the pre-cooked comments: answered outside
-    # the conversation, one line per half-move. The ply and the move are
-    # spelled out in every line, because a bare number is read as a move
-    # count by the model about as often as a ply, and then every comment
-    # lands on the wrong move.
-    COMMENTS_QUESTION = "Write one short coaching comment for every move of this game — every half-move, White and Black each get their own line. At most one sentence each, plain text, no markdown. Say what the move was trying to do, or why it was good or bad, using the engine's verdict where it matters; do not just repeat the numbers. Number the lines by ply — a ply is one move by one player: ply 1 is White's first move, ply 2 is Black's reply, ply 3 is White's second move, and so on, up to the last move played. Begin every line with the ply, then the move itself as written in the game, then your comment, in exactly this format:\n1| e4 — the comment\n2| e5 — the comment\nWork through the moves listed below in order; every one gets a line."
+    # the conversation, one line per half-move. Asking the model to copy
+    # each input line's leading "ply|" number (rather than count plies
+    # itself) keeps numbering from drifting into full-move counts.
+    COMMENTS_QUESTION = "Write one short coaching comment for every move of this game — every input line gets exactly one answer line. Copy the exact \"ply|\" prefix from the start of its input line (an input line beginning \"12|\" gets an answer line beginning \"12|\"); do NOT renumber by full moves and do not skip or merge lines. After the pipe write that line's move in SAN, then \" — \", then at most one short plain-text sentence following the ownership and voice rules in the system prompt. Format example only (the numbers are illustrative): \n12| Nf6 — your knight guards d5.\n13| O-O — your opponent brings their king to safety."
 
     @context : -> String
     # Every turn, including the coach's own opening ones, as the endpoint
@@ -169,41 +191,47 @@ module Chessclub
     end
 
     # Asks the endpoint for one comment per move, from the whole-game
-    # context. `moves` is the game's SAN list: it is appended to the
-    # context as a ply-by-ply listing, and used to file each answer line
-    # under the move it actually names. Nothing waits; they arrive
-    # through #poll_comments. Asked once; runs on its own thread with
-    # `remember: false` so it never touches the conversation's turns.
-    #
-    # One failed round trip must not cost the whole game its comments:
-    # the request is retried, a little longer apart each time, before it
-    # is given up for empty.
+    # context. `moves` is the game's SAN list and is used only to parse
+    # and validate coverage — never appended again to the prompt, since
+    # `CoachContext.comments` already carries the tagged per-ply lines.
+    # Retried (merging non-empty lines across attempts) until every ply
+    # has a line. Runs on its own thread with `remember: false` so it
+    # never touches the conversation's turns.
     def request_comments(context : String, moves : Array(String)? = nil,
                          retry_wait : Time::Span = 3.seconds) : Nil
       return if @comments_requested
 
       @comments_requested = true
       Fiber::ExecutionContext::Isolated.new("coach") do
-        full = context
-        if moves && !moves.empty?
-          listing = moves.map_with_index { |san, index| "#{index + 1}| #{san}" }.join(" ")
-          full = "#{context}\nThe moves by ply: #{listing}"
-        end
-
-        comments = {} of Int32 => String
+        best = {} of Int32 => String
         3.times do |attempt|
           begin
-            reply = complete(Array(ChatMessage).new, COMMENTS_QUESTION, full, remember: false)
-            comments = Coach.parse_comments(reply.content, moves)
-            break unless comments.empty?
+            reply = complete(Array(ChatMessage).new, COMMENTS_QUESTION, context,
+              remember: false, system: COMMENTS_SYSTEM, max_tokens: 4096, strict_finish: true)
+            candidate = Coach.parse_comments(reply.content, moves)
+            candidate.each do |ply, text|
+              best[ply] = text unless text.empty? || best.has_key?(ply)
+            end
+            break if Coach.full_coverage?(best, moves)
 
-            warn_comments(attempt, "the answer had no usable comment lines")
+            warn_comments(attempt, "the answer was incomplete or had no usable comment lines")
           rescue ex : Exception
             warn_comments(attempt, ex.message || "the request failed")
           end
           sleep retry_wait * (attempt + 1) unless attempt == 2
         end
-        @lock.synchronize { @comments_done = comments }
+        @lock.synchronize { @comments_done = best }
+      end
+    end
+
+    # Whether `comments` covers every move in `moves` with a non-empty
+    # note (or is non-empty when no move list was given). Only complete
+    # sets belong in the persistent cache.
+    def self.full_coverage?(comments : Hash(Int32, String), moves : Array(String)?) : Bool
+      return !comments.empty? if moves.nil? || moves.empty?
+
+      moves.each_index.all? do |index|
+        comments[index + 1]?.try(&.empty?) == false
       end
     end
 
@@ -222,32 +250,89 @@ module Chessclub
     end
 
     # Reads "12| the comment" lines out of an answer. Anything else —
-    # introductions, code fences — is ignored. When `moves` is given,
-    # lines that name their move ("12| Nf3 — develops") are filed under
-    # the ply where that move really is: the number on the line is
-    # whatever the model counted, and models count moves as often as
-    # plies, which once put every comment on the wrong move.
+    # introductions, code fences — is ignored. Lines without a pipe are
+    # ignored. When `moves` is given, an in-range line number that is not
+    # going backwards in the list is trusted (a comment may legitimately
+    # start by naming another move's SAN); SAN search is only a fallback
+    # for out-of-range or repeated/backwards line numbers. Echoed
+    # ownership tags like (you)/(opponent)/(W)/(B) are stripped, never
+    # left in balloon text.
     def self.parse_comments(text : String, moves : Array(String)? = nil) : Hash(Int32, String)
       comments = {} of Int32 => String
+      last_ply = 0
       text.each_line do |line|
         stripped = line.strip
         next if stripped.empty? || stripped.starts_with?("```")
+        next unless match = stripped.match(/\A(\d+)\s*\|\s*(.+)\z/)
+        next unless number = match[1].to_i?
 
-        if (match = stripped.match(/\A(\d+)\s*\|\s*(.+)\z/)) && (number = match[1].to_i?)
-          rest = match[2]
-          ply = number
-          if moves && (head = rest.match(/\A([A-Za-z0-9][A-Za-z0-9\-+=#]*)/))
-            word = head[1].rstrip("!?+#")
-            if found = moves.index(word)
-              ply = found + 1
-              rest = rest[head[0].size..]
-            end
-          end
-          comment = rest.sub(/\A\s*[!?+#]*\s*[:—–\-]?\s*/, "").strip
-          comments[ply] = comment unless comment.empty?
-        end
+        next unless resolved = resolve_comment(number, match[2], moves, last_ply)
+        ply, comment = resolved
+        comments[ply] = comment
+        last_ply = ply
       end
       comments
+    end
+
+    private def self.resolve_comment(number : Int32, raw_rest : String,
+                                     moves : Array(String)?, last_ply : Int32) : {Int32, String}?
+      rest = strip_tag_prefix(raw_rest)
+      if moves && !moves.empty?
+        head = rest.match(/\A([A-Za-z0-9][A-Za-z0-9\-+=#]*)/)
+        word = head ? normalized_san(head[1]) : ""
+        ply = comment_ply_for(number, word, moves, last_ply) || return
+        body = rest
+        if head && !word.empty? && normalized_san(moves[ply - 1]) == word
+          # Strip the move token only when it really is the SAN at `ply`;
+          # a comment naming another move first keeps every word.
+          body = rest[head[0].size..]
+        end
+        cleaned = clean_comment(body)
+        return cleaned.empty? ? nil : {ply, cleaned}
+      end
+
+      return if number < 1
+      cleaned = clean_comment(rest)
+      cleaned.empty? ? nil : {number, cleaned}
+    end
+
+    private def self.comment_ply_for(number : Int32, word : String,
+                                     moves : Array(String), last_ply : Int32) : Int32?
+      size = moves.size
+      in_line_number_order = number >= 1 && number <= size && number > last_ply
+      return number if in_line_number_order
+
+      unless word.empty?
+        candidates = [] of Int32
+        moves.each_with_index do |san, index|
+          candidates << index + 1 if normalized_san(san) == word
+        end
+        unless candidates.empty?
+          ahead = candidates.select { |ply| ply > last_ply }
+          pool = ahead.empty? ? candidates : ahead
+          target = number.clamp(1, size)
+          return pool.min_by { |ply| (ply - target).abs }
+        end
+      end
+
+      number if number >= 1 && number <= size
+    end
+
+    private def self.normalized_san(san : String) : String
+      cleaned = san.rstrip("!?+#")
+      return "O-O-O" if cleaned == "0-0-0"
+      return "O-O" if cleaned == "0-0"
+
+      cleaned
+    end
+
+    private def self.strip_tag_prefix(body : String) : String
+      body.sub(/\A\s*\((?:you|opponent|W|B)\)\s*/i, "")
+    end
+
+    private def self.clean_comment(body : String) : String
+      untagged = strip_tag_prefix(body)
+      untagged.sub(/\A[!?+#]*\s*[:—–\-]?\s*/, "").strip
     end
 
     # Restores a cached opening exchange without asking the endpoint:
@@ -275,14 +360,15 @@ module Chessclub
     # far, then the new question. Requests that are not part of the
     # conversation (the pre-cooked comments) set `remember` to false.
     private def complete(history : Array(ChatMessage), question : String, context : String,
-                         remember : Bool = true) : ChatMessage
+                         remember : Bool = true, system : String = @system,
+                         max_tokens : Int32? = nil, strict_finish : Bool = false) : ChatMessage
       if @config.provider == "jimmy"
-        reply = ask_jimmy(history, question, context)
+        reply = ask_jimmy(history, question, context, system)
         @turns << reply if remember
         return reply
       end
 
-      turns = [{"role" => "system", "content" => system_prompt(context)}]
+      turns = [{"role" => "system", "content" => system_prompt(context, system)}]
       history.each do |message|
         turns << {"role" => message.role, "content" => message.content}
       end
@@ -298,14 +384,24 @@ module Chessclub
       # The comments batch asks for a line per move of the whole game:
       # under pool load that generation can outlast a couple of minutes.
       client.read_timeout = 300.seconds
-      response = client.post(uri.request_target, headers: headers,
-        body: {model: @config.model, messages: turns}.to_json)
+      body = if tokens = max_tokens
+               mutable = JSON.parse({model: @config.model, messages: turns}.to_json).as_h
+               mutable["max_tokens"] = JSON::Any.new(tokens.to_i64)
+               mutable.to_json
+             else
+               {model: @config.model, messages: turns}.to_json
+             end
+      response = client.post(uri.request_target, headers: headers, body: body)
       unless response.success?
         raise Error.new("HTTP #{response.status_code} from #{@config.base_url}: #{error_of(response.body)}")
       end
 
-      content = JSON.parse(response.body).dig?("choices", 0, "message", "content")
+      parsed = JSON.parse(response.body)
+      content = parsed.dig?("choices", 0, "message", "content")
       raise Error.new("the endpoint answered without content") unless content
+      if strict_finish && parsed.dig?("choices", 0, "finish_reason").try(&.as_s?) == "length"
+        raise Error.new("the answer was cut off at the token limit")
+      end
 
       reply = ChatMessage.new("assistant", content.as_s)
       @turns << reply if remember
@@ -367,21 +463,22 @@ module Chessclub
     end
 
     # The persona, the player's language, and what they are looking at.
-    private def system_prompt(context : String) : String
-      base = "#{@system}\n\nWhat the player is looking at now:\n#{context}"
+    private def system_prompt(context : String, system : String = @system) : String
+      base = "#{system}\n\nWhat the player is looking at now:\n#{context}"
       instruction = Lang.coach_instruction
       instruction.empty? ? base : "#{base}\n\n#{instruction}"
     end
 
-    private def ask_jimmy(history : Array(ChatMessage), question : String, context : String) : ChatMessage
-      system = system_prompt(context)
+    private def ask_jimmy(history : Array(ChatMessage), question : String, context : String,
+                          system : String = @system) : ChatMessage
+      full_system = system_prompt(context, system)
       messages = history.map { |message| {"role" => message.role, "content" => message.content} }
       messages << {"role" => "user", "content" => question}
       body = {
         "messages":    messages,
         "chatOptions": {
           "selectedModel": @config.model,
-          "systemPrompt":  system.size > JIMMY_PROMPT_CAP ? system[0, JIMMY_PROMPT_CAP] : system,
+          "systemPrompt":  full_system.size > JIMMY_PROMPT_CAP ? full_system[0, JIMMY_PROMPT_CAP] : full_system,
           "topK":          JIMMY_TOP_K,
         },
         "attachment": nil,
@@ -455,10 +552,9 @@ module Chessclub
   # far, the move played there, what the engine thought of it, and the
   # lines it preferred.
   module CoachContext
-    # Who the review is for, as the context says it: one of the players,
-    # or a spectator.
-    # Which side the coached player played, when they played it at all.
-    private def self.player_side(game : Game, user : String?) : Side?
+    # Which side the coached player played, when they played it at all
+    # (nil for a spectator or when the username does not match a header).
+    def self.player_side(game : Game, user : String?) : Side?
       return if user.nil? || user.empty?
 
       case user.downcase
@@ -467,6 +563,14 @@ module Chessclub
       else
         # A spectator: the moves keep their colours.
       end
+    end
+
+    # A side in prose from the coached player's perspective: "you",
+    # "your opponent", or "White" / "Black" when there is no coached side.
+    def self.player_label(side : Side, player : Side?) : String
+      return side.white? ? "White" : "Black" if player.nil?
+
+      side == player ? "you" : "your opponent"
     end
 
     private def self.player_line(game : Game, user : String) : String
@@ -485,6 +589,7 @@ module Chessclub
     def self.of(game : Game, verdicts : Hash(Int32, Verdict), judgements : Hash(Int32, Judgement),
                 ply : Int32, comments : Hash(Int32, String) = {} of Int32 => String,
                 user : String? = nil, what_if : String? = nil) : String
+      player = player_side(game, user)
       String.build do |io|
         io << "#{game.white} vs #{game.black}, result #{game.result.empty? ? "unfinished" : game.result}.\n"
         io << "How it ended: #{game.outcome}.\n" if game.outcome
@@ -494,23 +599,34 @@ module Chessclub
         io << "The game started with the opening: #{game.opening_label}.\n" if game.opening_label
         io << "Evaluations are from white's point of view.\n"
         unless game.moves.empty?
-          io << "The game so far: #{numbered_moves(game, player_side(game, user))}\n"
+          # Do not call later moves "so far" when the board is stepped
+          # back: say plainly which moves are not on the board now.
+          if ply >= game.size
+            io << "The game so far: #{numbered_moves(game, player)}\n"
+          elsif ply.zero?
+            io << "The game's full move list (the board is at the starting position, 0 moves played; none of these moves are on the board now): #{numbered_moves(game, player)}\n"
+          else
+            io << "The game's full move list (the board is at move #{ply} of #{game.size}; moves after move #{ply} are played later and are not on the board now): #{numbered_moves(game, player)}\n"
+          end
         end
         io << what_if if what_if
-        io << key_moments_block(game, judgements, player_side(game, user))
-        io << position_block(game, verdicts, judgements, ply, comments)
+        io << key_moments_block(game, judgements, player)
+        io << position_block(game, verdicts, judgements, ply, comments, player)
         # And the ownership said once more, last: the model reads the
         # end of a long prompt best.
         io << ownership_note(game, user)
       end
     end
 
-    # What the player is looking at on the board: the moves so far, the
-    # move played there, what the engine thought of it, and the lines it
-    # preferred.
+    # What the player is looking at on the board: the move played there,
+    # what the engine thought of it, and the lines it preferred.
+    # What the viewer sees on screen now, plus the verdict on the move
+    # just played. Suggestions and "top moves" always belong to the
+    # position ON the board now (`verdicts[ply]`), never the position
+    # before it, so the coach is never told to play an illegal move.
     private def self.position_block(game : Game, verdicts : Hash(Int32, Verdict),
                                     judgements : Hash(Int32, Judgement), ply : Int32,
-                                    comments : Hash(Int32, String)) : String
+                                    comments : Hash(Int32, String), player : Side?) : String
       String.build do |io|
         position = Position.new(game.start_fen)
         (ply - 1).times do |index|
@@ -520,18 +636,20 @@ module Chessclub
         end
 
         if (san = ply > 0 ? game.moves[ply - 1]? : nil) && (move = game.move_at(ply))
-          io << "\nThe player is looking at move #{ply}, #{san} (played by #{Review.mover_of(ply, game.white_moves_first?)}).\n"
-          io << judgement_line(judgements, comments, ply)
-          if (verdict = verdicts[ply - 1]?) && !verdict.alternatives.empty?
-            io << top_moves_line(verdict, position, ply, game.white_moves_first?)
-          end
-          io << "FEN before the move: #{position.fen}\n"
+          mover = Review.mover_of(ply, game.white_moves_first?)
+          io << "\nThe player is looking at move #{ply}, #{san} (played by #{player_label(mover, player)}).\n"
+          io << judgement_line(game, judgements, comments, ply, player)
           position.play(move)
           io << move_facts(move, position)
-          io << "FEN after the move: #{position.fen}\n"
+          io << "Position on the board now — FEN after the move: #{position.fen}\n"
         else
           io << "\nThe player is looking at the starting position.\n"
-          io << "FEN: #{position.fen}\n"
+          io << "Position on the board now — FEN: #{position.fen}\n"
+        end
+
+        io << "Side to move in this position: #{position.side_to_move.white? ? "White" : "Black"}.\n"
+        if (now_verdict = verdicts[ply]?) && !now_verdict.alternatives.empty?
+          io << moves_line(position, now_verdict.alternatives)
         end
       end
     end
@@ -601,7 +719,7 @@ module Chessclub
 
         if judgement = judgements[ply]?
           io << ": #{judgement.after}, #{judgement.label.label_name}"
-          io << verdict_preferred(judgement, verdicts, mover, ply, before_fen)
+          io << verdict_preferred(judgement, verdicts, ply, before_fen)
         end
       end
     end
@@ -609,7 +727,7 @@ module Chessclub
     # For a move the engine regretted: the move it preferred, what it
     # thought of it, and how it expected the line to run on.
     private def self.verdict_preferred(judgement : Judgement, verdicts : Hash(Int32, Verdict),
-                                       mover : Side, ply : Int32, before_fen : String) : String
+                                       ply : Int32, before_fen : String) : String
       return "" unless judgement.better?
 
       before = verdicts[ply - 1]?
@@ -618,52 +736,57 @@ module Chessclub
       String.build do |io|
         io << ", the engine preferred #{judgement.best_san}"
         if line = before.alternatives.first?
-          io << " (#{line.score.for(mover)})"
+          io << " (#{line.score})"
           continuation = continuation_of(Position.new(before_fen), line)
           io << ", then #{continuation}" unless continuation.empty?
         end
       end
     end
 
-    # What the coach is told when it is asked to sum a whole game up: the
-    # moves with the engine's mark and its evaluation for each.
-    def self.summary(game : Game, judgements : Hash(Int32, Judgement)) : String
+    # What the coach is told when it is asked to sum a whole game up: who
+    # the player is, which side is theirs, and each move with its owner
+    # tag, the engine's mark and its evaluation (White's point of view).
+    def self.summary(game : Game, judgements : Hash(Int32, Judgement), user : String? = nil) : String
+      player = player_side(game, user)
       String.build do |io|
         io << "#{game.white} vs #{game.black}, result #{game.result.empty? ? "unfinished" : game.result}.\n"
+        io << player_line(game, user) if user && !user.empty?
         io << "Evaluations are from white's point of view.\n"
         if judgements.empty?
           io << "The engine did not judge this game.\n"
         else
-          io << "The moves, with the engine's mark and its evaluation after each (from white's point of view):\n"
+          io << "The moves by who played them, with the engine's mark and its evaluation after each:\n"
         end
 
-        ((game.size + 1) // 2).times do |index|
-          io << "#{index + 1}."
-          [index * 2 + 1, index * 2 + 2].each do |ply|
-            next unless san = game.moves[ply - 1]?
-
-            io << " #{san}"
+        move_rows(game).each do |label, plys|
+          cells = plys.compact_map do |ply|
+            marked = move_mark(game, ply, game.white_moves_first?, player) || next
             if judgement = judgements[ply]?
-              io << " #{judgement.label.mark}" unless judgement.label.mark.empty?
-              io << " (#{judgement.after})"
+              mark = judgement.label.mark
+              marked += " #{mark}" unless mark.empty?
+              marked += " (#{judgement.after})"
             end
+            marked
           end
-          io << "\n"
+          io << "#{label} #{cells.join(" ")}\n" unless cells.empty?
         end
         io << "How it ended: #{game.outcome}\n" if game.outcome
+        io << ownership_note(game, user)
       end
     end
 
     # How the engine graded the move on the board, for the context.
-    private def self.judgement_line(judgements : Hash(Int32, Judgement),
-                                    comments : Hash(Int32, String), ply : Int32) : String
+    private def self.judgement_line(game : Game, judgements : Hash(Int32, Judgement),
+                                    comments : Hash(Int32, String), ply : Int32, player : Side?) : String
       String.build do |io|
         judgement = judgements[ply]?
-        if judgement
-          io << "The engine judged it #{judgement.label.label_name}"
+        san = game.moves[ply - 1]?
+        if judgement && san
+          mover = Review.mover_of(ply, game.white_moves_first?)
+          io << "The engine's verdict on #{san} (played by #{player_label(mover, player)}): #{judgement.label.label_name}"
           io << ", giving up #{("%.1f" % judgement.loss)} pawns" if judgement.loss > 0.05
           io << ".\n"
-          io << "Evaluation before the move: #{judgement.before}, after: #{judgement.after}.\n"
+          io << "Evaluation before the move: #{judgement.before}, after: #{judgement.after} (White's point of view).\n"
           if note = comments[ply]?
             io << "Your earlier one-line comment on this move: \"#{note}\"\n"
           end
@@ -692,25 +815,7 @@ module Chessclub
       end
       return "" if named.empty?
 
-      "The engine's top moves here — suggest only these: #{named.join(", ")}.\n"
-    end
-
-    # The engine's rated moves for the position, in SAN, each with how
-    # the engine expects the line to run on — so the coach can explain
-    # the tactical consequences, and can only suggest moves that exist.
-    private def self.top_moves_line(verdict : Verdict, position : Position, ply : Int32, white_first : Bool) : String
-      named = verdict.alternatives.compact_map do |line|
-        candidate = position.from_uci(line.move)
-        next unless candidate
-
-        detail = line.score.for(Review.mover_of(ply, white_first)).to_s
-        continuation = continuation_of(position, line)
-        detail += ", then #{continuation}" unless continuation.empty?
-        "#{San.of(position, candidate)} (#{detail})"
-      end
-      return "" if named.empty?
-
-      "The engine's top moves here — suggest only these: #{named.join(", ")}.\n"
+      "The engine's top moves here (scores from White's point of view) — suggest only these: #{named.join(", ")}.\n"
     end
 
     # How the engine expects a line to run on after its first move, in
@@ -758,10 +863,11 @@ module Chessclub
           san = game.moves[judgement.ply - 1]? || next
           side = Review.mover_of(judgement.ply, white_first)
           owner = mark_for(side, player)
-          # The move's number as the scoresheet has it — 11. Qc5, not a
-          # ply count: the model counts moves by what it reads.
-          number = (judgement.ply + 1) // 2
-          written = side.white? ? "#{number}. #{san}" : "#{number}...#{san}"
+          # The move's number as the scoresheet has it — 11. Qc5 or
+          # 11... Qc5 — derived from the game's starting side and fullmove.
+          number = fullmove_number(game, judgement.ply)
+          prefix = side.white? ? "#{number}." : "#{number}..."
+          written = "#{prefix} #{san}"
           cost = judgement.loss >= 0 ? "#{judgement.loss.round(2)} pawns of value lost" : "#{(-judgement.loss).round(2)} pawns gained"
           io << "#{written} (#{owner}) — #{judgement.label.label_name}, #{cost}\n"
         end
@@ -769,29 +875,56 @@ module Chessclub
     end
 
     # Whose moves are whose, said at the end of the context where the
-    # model reads it best.
+    # model reads it best. Never leaves a bare contradiction when the
+    # viewer is a spectator: say so explicitly for (W)/(B) contexts too.
     private def self.ownership_note(game : Game, user : String?) : String
-      side = player_side(game, user)
-      return "" if side.nil?
+      unless player_side(game, user)
+        return "The moves marked (W) were played by White and (B) by Black. " \
+               "This viewer is not one of the players named here: never call a (W) or (B) move 'your' move.\n"
+      end
 
       "The moves marked (you) are the player's own moves; the moves marked (opponent) belong to the other player. " \
       "Only ever call a (you) move the player's, and an (opponent) move the opponent's.\n"
     end
 
-    # The moves, each marked with the side that played it as "you" or
-    # "opponent" when the player is one of them: a colour asks the model
-    # to work out whose move it is, and this model gets that wrong —
-    # it handed the player's own move to their opponent, with the
-    # instruction that says otherwise sitting in the same context.
+    # The moves as numbered rows honouring the starting side and FEN
+    # fullmove number, each tagged (you)/(opponent) or (W)/(B).
     private def self.numbered_moves(game : Game, player : Side?) : String
       white_first = game.white_moves_first?
-      rows = [] of String
-      ((game.size + 1) // 2).times do |index|
-        pair = [move_mark(game, index * 2 + 1, white_first, player),
-                move_mark(game, index * 2 + 2, white_first, player)].compact.join(" ")
-        rows << "#{index + 1}. #{pair}"
+      rows = move_rows(game).map do |label, plys|
+        cells = plys.compact_map { |ply| move_mark(game, ply, white_first, player) }
+        "#{label} #{cells.join(" ")}"
       end
       rows.join(" ")
+    end
+
+    # Row labels and the plies each row holds (one row per full move; a
+    # leading Black move gets its own "n..." row).
+    private def self.move_rows(game : Game) : Array(Tuple(String, Array(Int32)))
+      white_first = game.white_moves_first?
+      rows = [] of Tuple(String, Array(Int32))
+      ply = 1
+      while ply <= game.size
+        side = Review.mover_of(ply, white_first)
+        number = fullmove_number(game, ply)
+        label = side.white? ? "#{number}." : "#{number}..."
+        plys = [ply]
+        if side.white? && ply + 1 <= game.size
+          plys << ply + 1
+        end
+        rows << {label, plys}
+        ply += plys.size
+      end
+      rows
+    end
+
+    private def self.fullmove_number(game : Game, ply : Int32) : Int32
+      start = starting_move_number(game)
+      game.white_moves_first? ? start + (ply - 1) // 2 : start + ply // 2
+    end
+
+    private def self.starting_move_number(game : Game) : Int32
+      (game.start_fen.split(' ')[5]?.try(&.to_i?) || 1).clamp(1, Int32::MAX)
     end
 
     # One ply of the list: the move and who played it. Nil when the

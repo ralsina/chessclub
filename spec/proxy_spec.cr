@@ -71,6 +71,49 @@ describe Chessclub::Proxy do
     end
   end
 
+  it "gives short per-move comments requests the long cap and list rules, and leaves practice personas alone" do
+    Chessclub::Coach::COMMENTS_QUESTION.should start_with(Chessclub::Proxy::COMMENTS_MARKER)
+    Chessclub::PracticeScreen::OPPONENT_SYSTEM.should contain(Chessclub::Proxy::PRACTICE_MARKER)
+
+    upstream, upstream_url, asked = ProxyTestHelpers.fake_upstream
+    config = Chessclub::Proxy::Config.new("server-key", upstream: upstream_url,
+      max_tokens: 500, max_tokens_long: 7000, long_prompt_chars: 100_000)
+    proxy, base = ProxyTestHelpers.start_proxy(config)
+
+    begin
+      game = Chessclub::Game.load("1. e4 e5 2. Nf3 Nc6 1-0")
+      empty_judgements = {} of Int32 => Chessclub::Judgement
+      empty_verdicts = {} of Int32 => Chessclub::Verdict
+      comments_context = Chessclub::CoachContext.comments(game, empty_judgements, empty_verdicts, "ralsina")
+      comments_body = {"model" => "x", "messages" => [
+        {"role" => "system", "content" => "#{Chessclub::Coach::COMMENTS_SYSTEM}\n\n#{comments_context}"},
+        {"role" => "user", "content" => Chessclub::Coach::COMMENTS_QUESTION},
+      ]}.to_json
+      HTTP::Client.post("#{base}/v1/chat/completions", body: comments_body).status_code.should eq(200)
+
+      sent_comments = JSON.parse(asked.receive[0])
+      sent_comments["max_tokens"].as_i.should eq(7000)
+      system_text = sent_comments["messages"].as_a[0]["content"].as_s
+      system_text.should contain("Copy each input line's exact")
+      system_text.should_not contain("at most one or two short sentences")
+
+      practice_system = Chessclub::PracticeScreen::OPPONENT_SYSTEM
+      practice_body = {"model" => "x", "messages" => [
+        {"role" => "system", "content" => practice_system},
+        {"role" => "user", "content" => "A practice game. You play Black and the human ralsina plays White. 1. e4 e5 2. Nf3 Position (FEN): rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1"},
+      ]}.to_json
+      HTTP::Client.post("#{base}/v1/chat/completions", body: practice_body).status_code.should eq(200)
+
+      sent_practice = JSON.parse(asked.receive[0])
+      sent_practice["max_tokens"].as_i.should eq(500)
+      practice_out = sent_practice["messages"].as_a[0]["content"].as_s
+      practice_out.should eq(practice_system)
+    ensure
+      proxy.close
+      upstream.close
+    end
+  end
+
   it "forces the reasoning off even when the client asks for it" do
     upstream, upstream_url, asked = ProxyTestHelpers.fake_upstream
     proxy, base = ProxyTestHelpers.start_proxy(Chessclub::Proxy::Config.new("server-key", upstream: upstream_url))

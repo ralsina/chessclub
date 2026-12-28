@@ -48,10 +48,11 @@ module Chessclub
       Every remark is one or two sentences, plain text, no markdown. When the human asks something, answer it well: you are a decent sort and a patient teacher under the swagger, so explain concretely what is going on and may go a little longer. Name moves in standard algebraic notation.
       The context says which colour is yours and which is the human's, and whose move was just played. The human is "you"; your own moves are "I" and "my". Never mix the two up.
       TEXT
-    # The opponent's word on the move just played: its own, already on
+    # The opponent's word on the move just played, or on a resignation: its own, already on
     # the board, or the human's.
-    OWN_REMARK_QUESTION   = "Your move %{san} is already on the board. Remark on it — why you played it, or what it does — in your own voice."
-    HUMAN_REMARK_QUESTION = "The human just played %{san}. React to it — in your own voice."
+    OWN_REMARK_QUESTION    = "Your move %{san} is already on the board. Remark on it — why you played it, or what it does — in your own voice."
+    HUMAN_REMARK_QUESTION  = "The human just played %{san}. React to it — in your own voice."
+    RESIGN_REMARK_QUESTION = "The human just resigned the game. React to it briefly, in your own voice."
 
     # The opponent's column, beside the moves on a wide window and
     # under the board on a narrow one.
@@ -114,9 +115,10 @@ module Chessclub
     @coach_config : Coach::Config?
     @coach : Coach? = nil
     @panel : CoachPanel
-    # A move was played and the opponent has not had its word on it yet;
-    # moves played while it talks wait and are answered together.
-    @remark_due : Bool = false
+    # Exact question queued for the opponent's next remark, captured
+    # when the event happened so a later state cannot change whose move
+    # it was about.
+    @remark_prompt : String? = nil
     @random : Random
 
     def initialize(@pieces : PieceSet, @depth : Int32, @engine_preference : String, @user : String,
@@ -161,7 +163,7 @@ module Chessclub
       drive_coach
       # Delays and glides need frames even when nothing else asks.
       update_bar
-      screen.request_frames if @thinking || @held || @flight || @bar_pending || @remark_due ||
+      screen.request_frames if @thinking || @held || @flight || @bar_pending || @remark_prompt ||
                                @coach.try(&.thinking?)
 
       back = draw_header(screen)
@@ -290,12 +292,15 @@ module Chessclub
       position = @game.position
       if from = @selected
         if move = position.move(from, square)
-          @game.play(move)
-          glide_last
-          @selected = nil
-          check_over
-          @remark_due = true
-          start_engine_turn unless @over
+          if played_san = @game.play(move)
+            glide_last
+            @selected = nil
+            check_over
+            # Remember at play time whose move this was: later events
+            # must never re-decide from a changed side_to_move.
+            @remark_prompt = HUMAN_REMARK_QUESTION % {san: played_san}
+            start_engine_turn unless @over
+          end
           return
         end
       end
@@ -315,6 +320,8 @@ module Chessclub
       glide_back
       @game.truncate(@game.ply)
       @selected = nil
+      # Any unspoken remark was about a move that just left the board.
+      @remark_prompt = nil
     end
 
     def resign : Nil
@@ -328,7 +335,8 @@ module Chessclub
       @held_at = nil
       @bar_pending = false
       @over = Lang.t("You resigned")
-      @remark_due = true
+      # A resignation is not a move: never frame it as the opponent's move.
+      @remark_prompt = RESIGN_REMARK_QUESTION
       @game.headers["Result"] = @my_side.white? ? "0-1" : "1-0"
       @game.headers["Termination"] = "#{@user} resigned"
     end
@@ -464,13 +472,13 @@ module Chessclub
         glide_last unless browsing
         check_over
         @game.goto(browsing ? @game.ply : @game.size)
-        @remark_due = true
+        @remark_prompt = @game.moves.last?.try { |san| OWN_REMARK_QUESTION % {san: san} }
       elsif move2 = @game.position.legal_moves.first?
         # A stub engine can name a move for the wrong side; keep the
         # game alive with whatever is legal rather than stopping it.
         @game.play(move2)
         check_over
-        @remark_due = true
+        @remark_prompt = @game.moves.last?.try { |san| OWN_REMARK_QUESTION % {san: san} }
       end
       start_engine_turn unless @over || @game.position.side_to_move == @my_side
     end
@@ -563,21 +571,13 @@ module Chessclub
       if coach.poll
         @panel.follow!
       end
-      # One voice: while it is still talking, later moves queue up.
-      if @remark_due && !coach.thinking?
-        @remark_due = false
-        coach.seed(remark_question, opponent_context)
-      end
-    end
-
-    # What the opponent is asked about the last move: which side played
-    # it decides the wording.
-    private def remark_question : String
-      san = @game.moves[@game.size - 1]? || return HUMAN_REMARK_QUESTION % {san: "their move"}
-      if @game.position.side_to_move == @my_side
-        OWN_REMARK_QUESTION % {san: san}
-      else
-        HUMAN_REMARK_QUESTION % {san: san}
+      # One voice: while it is still talking, later moves queue up by
+      # replacing the unspoken remark (the latest prompt is exact).
+      if prompt = @remark_prompt
+        unless coach.thinking?
+          @remark_prompt = nil
+          coach.seed(prompt, opponent_context)
+        end
       end
     end
 
