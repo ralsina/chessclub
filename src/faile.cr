@@ -346,16 +346,14 @@ module Chessclub
     @result : Evaluation? = nil
     @failure : String? = nil
     @lock : Mutex = Mutex.new
-    @worker : Fiber::ExecutionContext::Parallel
+    @task : Fiber::ExecutionContext::Isolated? = nil
     # Set on the search's thread, read on the window's.
     @running : Atomic(Bool) = Atomic(Bool).new(false)
     @closed : Bool = false
 
     def initialize
-      # The search runs on its own execution context, like the UCI
-      # engine's pump: a plain spawned fiber would starve under the UI's
-      # event loop.
-      @worker = Fiber::ExecutionContext::Parallel.new("faile", 1)
+      # Searches run on an Isolated context's pooled thread, which returns
+      # to the pool when the search finishes (no persistent worker thread).
       @active = @position
     end
 
@@ -373,7 +371,7 @@ module Chessclub
       @stop.set(false)
       depth = depth.clamp(1, MAX_DEPTH)
       @running.set(true)
-      @worker.spawn do
+      @task = Fiber::ExecutionContext::Isolated.new("faile") do
         begin
           evaluation = think(fen, depth)
           @lock.synchronize { @result = evaluation }
@@ -414,6 +412,10 @@ module Chessclub
       while @running.get && Time.instant < deadline
         sleep 2.milliseconds
       end
+      # Join the search fiber so its thread is back in the pool before
+      # another search starts.
+      @task.try(&.wait)
+      @task = nil
     end
 
     # ------------------------------------------------------------------

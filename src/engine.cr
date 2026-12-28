@@ -137,6 +137,7 @@ module Chessclub
     end
 
     @process : Process
+    @pump_task : Fiber::ExecutionContext::Isolated
     @input : IO
     @output : IO::FileDescriptor
     @pending : String
@@ -215,11 +216,12 @@ module Chessclub
       @lines = {} of Int32 => Line
       @white_to_move = true
       @searching.set(false)
-      # The pump runs on its own execution context: a plain spawned
-      # fiber would starve while the UI sits in the event loop, and a
-      # synchronous call would never come back.
-      @pump_context = Fiber::ExecutionContext::Parallel.new("engine-pump", 1)
-      @pump_context.spawn { pump }
+      # The pump runs on its own thread from the shared thread pool via an
+      # Isolated context: a plain spawned fiber would starve while the UI
+      # sits in the event loop, and unlike a Parallel context an Isolated
+      # one RETURNS its thread to the pool when the pump exits (Parallel
+      # contexts keep their parked thread forever and have no shutdown).
+      @pump_task = Fiber::ExecutionContext::Isolated.new("engine-pump") { pump }
       self.class.track(self)
       begin
         send("uci")
@@ -292,12 +294,37 @@ module Chessclub
         # Already gone: the pipe broke on the way out.
       end
       wait_for_exit(2.seconds)
-      return if @process.terminated?
+      unless @process.terminated?
+        @process.terminate
+        wait_for_exit(1.second)
+        @process.terminate(graceful: false) unless @process.terminated?
+        @process.wait
+      end
+      finish_pump
+    end
 
-      @process.terminate
-      wait_for_exit(1.second)
-      @process.terminate(graceful: false) unless @process.terminated?
-      @process.wait
+    # Joins the pump fiber so its pooled thread returns to the thread pool
+    # before close returns (and before the next engine is opened).
+    private def finish_pump : Nil
+      task = @pump_task
+      deadline = Time.instant + 1.second
+      while task.running? && Time.instant < deadline
+        sleep 5.milliseconds
+      end
+      unless task.running?
+        task.wait
+        return
+      end
+
+      # Something is still holding the write end open: closing our read end
+      # breaks the pump's read so the fiber can exit.
+      begin
+        @output.close
+      rescue IO::Error
+      end
+      task.wait
+    rescue
+      # Pump already gone or join failed: nothing left to do on close.
     end
 
     private def wait_for_exit(limit : Time::Span) : Nil

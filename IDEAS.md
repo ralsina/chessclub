@@ -92,6 +92,6 @@ Suggested implementation order from foundational prerequisites through high-leve
 - **Why:** Free word-of-mouth with zero server cost. Render a crisp single-image summary (board at the key turning point, accuracy badges, 2-line coach takeaway, Fraunces branding) ready to drop into Discord, Reddit, or WhatsApp.
 - **Touches:** New `src/export_card.cr`, `assets/fonts/`, `src/piece_set.cr`
 
-### 17. Shared Worker Context Pool *(low-priority cleanup)*
+### 17. ~~Shared Worker Context Pool~~ *(done 2026-12-28: all worker tasks and engine pumps run on `Isolated` contexts returning threads to the shared pool on completion — no `Parallel` contexts left in `src/`; finishes `BUGS.md` #9)*
 - **Why:** Finishes the remainder of `BUGS.md #9` by sharing/closing worker execution contexts cleanly across `Picker`, `Openings::Lookup`, `Coach`, `Engine`, and `FaileEngine`.
 - **Touches:** `src/picker.cr`, `src/openings.cr`, `src/llm.cr`, `src/engine.cr`, `src/faile.cr`

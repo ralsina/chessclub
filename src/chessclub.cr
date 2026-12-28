@@ -364,6 +364,12 @@ module Chessclub
       exit run_preheat(options)
     end
 
+    # Background tasks run on Isolated contexts that return their thread
+    # to the shared pool when done. Expire idle pooled threads after 30s
+    # rather than the default 5 minutes so bursts don't keep a pool warm
+    # long after the user navigated away from a view.
+    Fiber::ExecutionContext.thread_keepalive = 30.seconds
+
     Lang.code = options.string?("--lang")
 
     coach = coach_config_of(options)

@@ -90,7 +90,6 @@ module Chessclub
     # The coach's own execution context. Its fiber keeps running while the
     # window waits in CUI's event loop, which is where the endpoint is
     # asked. One worker: the coach never asks twice at once.
-    @worker : Fiber::ExecutionContext::Parallel
 
     # The endpoint this coach asks, for cache keys and the like.
     getter config : Config
@@ -126,7 +125,6 @@ module Chessclub
       @turns = [] of ChatMessage
       @arrived = [] of ChatMessage
       @lock = Mutex.new
-      @worker = Fiber::ExecutionContext::Parallel.new("coach", 1)
       @thinking = false
       @context = context
     end
@@ -155,7 +153,9 @@ module Chessclub
       history = @turns.dup
       @turns << ChatMessage.new("user", question)
       @messages << ChatMessage.new("user", question) if show_question
-      @worker.spawn do
+      # Each task runs on an Isolated context's pooled thread, returned to
+      # the pool when the task finishes — a dropped Coach leaks no threads.
+      Fiber::ExecutionContext::Isolated.new("coach") do
         keep(complete(history, question, context))
       rescue ex : Coach::Error
         keep(ChatMessage.new("error", ex.message || "the coach could not answer"))
@@ -172,8 +172,8 @@ module Chessclub
     # context. `moves` is the game's SAN list: it is appended to the
     # context as a ply-by-ply listing, and used to file each answer line
     # under the move it actually names. Nothing waits; they arrive
-    # through #poll_comments. Asked once; runs on the coach's worker
-    # after anything already queued.
+    # through #poll_comments. Asked once; runs on its own thread with
+    # `remember: false` so it never touches the conversation's turns.
     #
     # One failed round trip must not cost the whole game its comments:
     # the request is retried, a little longer apart each time, before it
@@ -183,7 +183,7 @@ module Chessclub
       return if @comments_requested
 
       @comments_requested = true
-      @worker.spawn do
+      Fiber::ExecutionContext::Isolated.new("coach") do
         full = context
         if moves && !moves.empty?
           listing = moves.map_with_index { |san, index| "#{index + 1}| #{san}" }.join(" ")

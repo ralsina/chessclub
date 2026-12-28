@@ -72,16 +72,11 @@ module Chessclub
     # the headers are silent. #poll hands the answer over once, and
     # says nothing until it is there — the window asks every frame.
     class Lookup
-      @worker : Fiber::ExecutionContext::Parallel
       @lock : Mutex
       @arrived : String? = nil
       @started : Bool = false
 
       def initialize(explorer_url : String = EXPLORER_URL)
-        # The app blocks in CUI's event loop, where plain fibers
-        # starve; the request runs in its own execution context, like
-        # the picker's and the coach's.
-        @worker = Fiber::ExecutionContext::Parallel.new("openings", 1)
         @lock = Mutex.new
         @explorer_url = explorer_url
       end
@@ -93,7 +88,9 @@ module Chessclub
         # The headers know it already: no request needed.
         return if game.opening_label
 
-        @worker.spawn do
+        # Runs on a pooled thread (Isolated context) that is returned to
+        # the pool when the lookup finishes, so dropped lookups leak none.
+        Fiber::ExecutionContext::Isolated.new("openings") do
           label = Openings.from_explorer(game, @explorer_url)
           @lock.synchronize { @arrived = label } if label
         rescue

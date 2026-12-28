@@ -58,7 +58,8 @@ module Chessclub
     @loaded_facts : Array(Facts) = [] of Facts
     @failed_pending : String? = nil
     @lock = Mutex.new
-    @worker : Fiber::ExecutionContext::Parallel
+    # Background jobs run one per Isolated context, whose pooled thread
+    # returns to the shared pool when the job finishes.
     # The game picked this frame, as PGN text.
     @picked : String? = nil
     # The import window, its PGN buffer, and what went wrong in it.
@@ -111,7 +112,6 @@ module Chessclub
 
     def initialize(@user : String, @source : String = "chesscom", @pieces : PieceSet = PieceSet.open(PieceSet::BUNDLED),
                    @depth : Int32 = 10, engine_preference : String = "auto")
-      @worker = Fiber::ExecutionContext::Parallel.new("picker", 1)
       @import_buffer = Bytes.new(16384)
       @mark = PieceMark.new(pieces, Piece.from_fen('N'))
       @fingerprints = Puzzles.fingerprints_known(engine_preference)
@@ -186,7 +186,7 @@ module Chessclub
         @failed_pending = nil
         @fetch_seq
       end
-      @worker.spawn do
+      Fiber::ExecutionContext::Isolated.new("picker") do
         games = source == "lichess" ? Lichess.latest(user) : Chesscom.latest(user)
         # Snapshot the depth once so a settings save mid-map can never
         # produce a card list mixing two depths.
@@ -279,7 +279,7 @@ module Chessclub
       end
       return unless job_id
 
-      @worker.spawn do
+      Fiber::ExecutionContext::Isolated.new("picker") do
         facts = games.map { |game| Facts.of(game, user, @fingerprints, depth) }
         @lock.synchronize do
           if @computing_job == job_id
