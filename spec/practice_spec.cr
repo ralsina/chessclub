@@ -161,7 +161,10 @@ module Chessclub
       ENV["CHESSCLUB_STOCKFISH"] = "false"
 
       begin
-        sut = PracticeFixtures.screen
+        # "stockfish" rather than "auto": under "auto" a Stockfish that
+        # fails to start legitimately falls back to faile (which then
+        # plays fine), whereas here we test an engine dying in a game.
+        sut = PracticeScreen.new(PieceSet.open(PieceSet::BUNDLED), 10, "stockfish", "ralsina", seed: 42)
         PracticeFixtures.click(sut, "e2", "e4")
         # The engine is asked, dies, and the app is told: the failure is
         # noticed as the frames keep coming.
