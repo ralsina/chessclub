@@ -27,9 +27,9 @@ module Chessclub
       end
     end
 
-    # The position as expected points, 0..1: 1 is winning, 0.5 even, 0
-    # lost — the scale chess.com grades moves on. A mated position is 0,
-    # a mating one 1; anything else goes through a logistic curve.
+    # The position as expected score on an Elo logistic, 0..1: 1 is
+    # winning, 0.5 even, 0 lost (expected score, not win probability).
+    # A mated position is 0, a mating one 1; else an Elo logistic curve.
     def expected : Float64
       if mate_in
         return centipawns >= 0 ? 1.0 : 0.0
@@ -672,7 +672,8 @@ module Chessclub
   # exponentially with the drop it causes in the mover's chance of
   # winning — read off a logistic of the evaluation — and a game's
   # accuracy is the mean of its moves'. Chess.com's own model is private;
-  # this lands within a fraction of a point of it on ordinary games.
+  # this is Chessclub's own measure — fitted to four games of one player
+  # (RMSE 6.7, worst error 16 points below), not a close copy of theirs.
   module Accuracy
     CURVE = 0.00368208 # the logistic's slope, in inverse centipawns
 

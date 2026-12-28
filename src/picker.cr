@@ -70,6 +70,8 @@ module Chessclub
     @depth : Int32
     # What is known about each game, in the list's own order.
     @facts : Array(Facts) = [] of Facts
+    # Recomputed facts after a depth change, taken in on the next frame.
+    @recomputed_facts : Array(Facts)? = nil
     # Where the list starts, as laid out last frame.
     @list_top : Int32 = FIRST_TOP
     # Each game's end-position board, by its canvas id.
@@ -107,6 +109,23 @@ module Chessclub
 
     def user : String
       @user
+    end
+
+    # Applies a settings change to piece set and depth without re-fetching
+    # games from the site; card verdict facts are recomputed from cached
+    # verdicts in the background when the depth changed.
+    def update_context(pieces : PieceSet, depth : Int32) : Nil
+      depth_changed = depth != @depth
+      @pieces = pieces
+      @depth = depth
+      @mark = PieceMark.new(pieces, Piece.from_fen('N'))
+      return unless depth_changed
+
+      games = @games || return
+      @worker.spawn do
+        facts = games.map { |game| Facts.of(game, @user, @fingerprints, depth) }
+        @lock.synchronize { @recomputed_facts = facts }
+      end
     end
 
     # The games the list shows, newest first; empty until they arrive.
@@ -200,6 +219,10 @@ module Chessclub
           @games = games
           @facts = @loaded_facts
           @loaded = nil
+        end
+        if recomputed = @recomputed_facts
+          @facts = recomputed
+          @recomputed_facts = nil
         end
         if failed = @failed_pending
           @failed = failed

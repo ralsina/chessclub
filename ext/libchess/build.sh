@@ -8,6 +8,41 @@ set -eu
 script=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 cd "$(dirname "$script")"
 
+# Two compiles at once (parallel sessions, editor builds) must not share
+# stamp or archive files. mkdir is atomic on POSIX; a lock left behind by
+# a killed process is moved aside before removal so two cleaners cannot
+# both delete a live lock.
+lockdir=".build.lock"
+stamp_new="libchess.stamp.new.$$"
+tmp_a="libchess.a.tmp.$$"
+cleanup() {
+  rm -f "$stamp_new" "$tmp_a"
+  rm -rf "$lockdir"
+}
+trap cleanup 0
+trap 'exit 1' INT TERM HUP
+
+waited=0
+while ! mkdir "$lockdir" 2>/dev/null; do
+  pid=""
+  if [ -f "$lockdir/pid" ]; then
+    pid=$(cat "$lockdir/pid" 2>/dev/null || true)
+  fi
+  if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+    if mv "$lockdir" "$lockdir.stale.$$" 2>/dev/null; then
+      rm -rf "$lockdir.stale.$$"
+    fi
+    continue
+  fi
+  sleep 0.2
+  waited=$((waited + 1))
+  if [ "$waited" -gt 3000 ]; then
+    echo "libchess: timed out waiting for build lock" >&2
+    exit 1
+  fi
+done
+printf '%s\n' "$$" > "$lockdir/pid"
+
 stamp=libchess.stamp
 sources="shim.cpp $(find upstream/src -name '*.cpp' | sort)"
 {
@@ -16,10 +51,9 @@ sources="shim.cpp $(find upstream/src -name '*.cpp' | sort)"
     cat "$source"
     cat upstream/src/libchess/*.hpp
   done
-} | sha256sum | cut -d' ' -f1 > "$stamp.new"
+} | sha256sum | cut -d' ' -f1 > "$stamp_new"
 
-if [ -f libchess.a ] && [ -f "$stamp" ] && cmp -s "$stamp" "$stamp.new"; then
-  rm -f "$stamp.new"
+if [ -f libchess.a ] && [ -f "$stamp" ] && cmp -s "$stamp" "$stamp_new"; then
   exit 0
 fi
 
@@ -29,6 +63,7 @@ for source in $sources; do
   "${CXX:-c++}" -std=c++20 -O2 -DNDEBUG -Iupstream/src -c "$source" -o "$obj"
   objs="$objs $obj"
 done
-ar rcs libchess.a $objs
+ar rcs "$tmp_a" $objs
+mv -f "$tmp_a" libchess.a
 rm -f $objs
-mv "$stamp.new" "$stamp"
+mv -f "$stamp_new" libchess.stamp

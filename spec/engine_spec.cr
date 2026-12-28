@@ -140,8 +140,7 @@ module Chessclub
       Accuracy.move(Score.new(0), Score.new(0), Side::White).should eq(100.0)
       # +2.0 dropped to -3.0: five pawns and most of the win gone.
       Accuracy.move(Score.new(200), Score.new(-300), Side::White).should be_close(0.8, 0.2)
-      # A single pawn is already expensive: chess.com's own games put a
-      # game full of these in the sixties, not the nineties.
+      # This curve penalises a single lost pawn steeply (~35 accuracy).
       Accuracy.move(Score.new(0), Score.new(-100), Side::White).should be_close(35.0, 0.5)
       # Delivering the announced mate is not punished. (A delivered mate
       # is white-centric positive: the side to move — Black — is mated.)

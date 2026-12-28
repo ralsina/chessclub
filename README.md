@@ -21,8 +21,9 @@ one window. The layout follows the window, from wide to tall-and-narrow:
 - **A built-in engine, no install** — analysis runs on Stockfish when it
   is there (`CHESSCLUB_STOCKFISH` or on the path), and otherwise on a
   small engine built into the app (a port of Adrien Regimbald's MIT
-  faile), so a review works with nothing installed at all — a touch
-  weaker and slower, same verdicts, same accuracy.
+  faile), so a review works with nothing installed at all — weaker and
+  slower than Stockfish, giving approximate verdicts and grades rather
+  than identical ones.
 - **chess.com-style grading** — every move classified from Stockfish's
   expected points (Brilliant, Great, Best, Excellent, Good, Miss, Inaccuracy,
   Mistake, Blunder) with the marks on the scoresheet, plus the per-player

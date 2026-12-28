@@ -112,3 +112,157 @@ module Chessclub
     end
   end
 end
+
+module Chessclub
+  class FailingBranchEngine < CloseTrackingEngine
+    def evaluate(fen : String, depth : Int32) : Nil
+      raise Engine::Error.new("branch engine gone")
+    end
+  end
+
+  class Window
+    def test_branch_failure(engine : EngineBase) : Nil
+      @branch = Game.load("1. e4 e5 1-0")
+      @branch_at = 0
+      @branch_engine = engine
+      start_branch_eval
+    end
+
+    def test_branch_state : {Bool, String?, String?}
+      {!@branch.nil?, @branch_note, @engine_note}
+    end
+
+    def test_end_branch : Nil
+      end_what_if
+    end
+  end
+
+  class Picker
+    def test_seed_games(games : Array(Summary)) : Nil
+      @games = games
+      @facts = [] of Facts
+    end
+
+    def test_take_in : Nil
+      take_in
+    end
+
+    def test_depth : Int32
+      @depth
+    end
+
+    def test_pieces_name : String
+      @pieces.name
+    end
+
+    def test_pending_facts? : Bool
+      !@recomputed_facts.nil?
+    end
+
+    def test_facts_count : Int32
+      @facts.size
+    end
+  end
+
+  class Shell
+    def test_piece_set : PieceSet
+      @pieces
+    end
+
+    def test_set_pieces_name(name : String) : Nil
+      @pieces_name = name
+    end
+
+    def test_swap_piece_set(set : PieceSet) : Nil
+      values = SettingsScreen::Values.new(
+        user: @user, source: @source, depth: @depth, pieces_name: set.name,
+        provider: "openai", base_url: "", model: "", api_key: "", language: "en", warmup: "off")
+      apply_settings(values)
+    end
+
+    def test_picker : Picker?
+      @picker
+    end
+
+    def test_depth : Int32
+      @depth
+    end
+  end
+
+  describe "branch failure and settings sync regressions" do
+    it "keeps main engine note and branch open on a branch engine failure (#43)" do
+      old = ENV["CHESSCLUB_STOCKFISH"]?
+      ENV["CHESSCLUB_STOCKFISH"] = "false"
+      game = Game.load("1. e4 e5 2. Nf3 Nc6 1-0")
+      identity = Trends::Identity.of("stockfish") || raise "identity"
+      key = VerdictsCache.key(identity.fingerprint, 8, game)
+      path = File.join(VerdictsCache.dir, "#{key}.json")
+      verdicts = (0..game.size).to_h { |ply| {ply, Verdict.new(ply, Score.new(20), nil, nil, [] of Line)} }
+      VerdictsCache.save(key, verdicts)
+
+      window = Window.new(game, PieceSet.open(PieceSet::BUNDLED), 8, nil, user: "u", engine: "stockfish")
+      begin
+        window.test_engine_note.should be_nil
+        window.test_branch_failure(FailingBranchEngine.new)
+        open_branch, branch_note, main_note = window.test_branch_state
+        main_note.should be_nil
+        open_branch.should be_true
+        branch_note.to_s.should contain("branch engine gone")
+        window.test_end_branch
+        _, note_after, main_after = window.test_branch_state
+        note_after.should be_nil
+        main_after.should be_nil
+      ensure
+        window.close
+        File.delete?(path)
+        ENV["CHESSCLUB_STOCKFISH"] = old
+      end
+    end
+
+    it "reuses cached PieceSet instances on piece-set change in a Shell (#32)" do
+      bundled = PieceSet.open(PieceSet::BUNDLED)
+      shell = Shell.new("", bundled, 10, nil, source: "chesscom", pieces_name: PieceSet::BUNDLED)
+      # Pretend current pieces are some other name so switching to bundled is a real change.
+      shell.test_set_pieces_name("other-name")
+      shell.test_swap_piece_set(bundled)
+      # Even when the disk folder is now unavailable/different, Shell reuses its cached instance.
+      PieceSet.open(bundled.name).should_not be(bundled)
+      shell.test_set_pieces_name("other-name")
+      shell.test_swap_piece_set(bundled)
+      shell.test_piece_set.should be(bundled)
+    end
+
+    it "updates Picker pieces and depth locally on settings save without replacing it or refetching (#32)" do
+      bundled = PieceSet.open(PieceSet::BUNDLED)
+      shell = Shell.new("", bundled, 10, nil, source: "chesscom", pieces_name: PieceSet::BUNDLED)
+      picker = shell.test_picker || raise "picker"
+      game_summaries = [
+        Summary.new("https://example.test/1", "a", "b", "win", "loss", "blitz", true, 1_769_000_000_i64, "1. e4 e5 1-0"),
+      ]
+      picker.test_seed_games(game_summaries)
+      original_picker = shell.test_picker
+
+      values = SettingsScreen::Values.new(
+        user: "", source: "chesscom", depth: 14, pieces_name: PieceSet::BUNDLED,
+        provider: "openai", base_url: "", model: "", api_key: "", language: "en", warmup: "off")
+      shell.apply_settings(values)
+
+      shell.test_depth.should eq(14)
+      shell.test_picker.should be(original_picker)
+      p = shell.test_picker || raise "picker after save"
+      p.test_depth.should eq(14)
+
+      # Direct Picker context change recomputes facts locally without touching @loaded (fetch).
+      other_pieces = PieceSet.new("local-test", bundled.paths)
+      p.update_context(other_pieces, 16)
+      p.test_pieces_name.should eq("local-test")
+      p.test_depth.should eq(16)
+      300.times do
+        p.test_take_in
+        break if p.test_facts_count == game_summaries.size
+        sleep 2.milliseconds
+      end
+      p.test_facts_count.should eq(game_summaries.size)
+    end
+  end
+end

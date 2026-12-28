@@ -511,9 +511,12 @@ module Chessclub
     # Their own blunders, as puzzles.
     @puzzles : PuzzlesScreen? = nil
 
+    @piece_sets : Hash(String, PieceSet)
+
     def initialize(@user : String, @pieces : PieceSet, @depth : Int32, @coach : Coach::Config?,
                    @source : String = "chesscom", @pieces_name : String = PieceSet::BUNDLED,
                    @engine_preference : String = "auto", @warmup : Bool = true)
+      @piece_sets = {@pieces_name => @pieces}
       @onboarding = @user.empty?
       @picker = Picker.new(@user, @source, @pieces, @depth, @engine_preference)
       @settings = welcome_settings if @onboarding
@@ -700,12 +703,14 @@ module Chessclub
       # The games list only depends on who and where: it is fetched
       # again only when one of those moved.
       list_moved = values.user != @user || values.source != @source
+      depth_changed = values.depth != @depth
+      pieces_changed = PieceSet.available.includes?(values.pieces_name) && values.pieces_name != @pieces_name
       @user = values.user
       @source = values.source
       @depth = values.depth
-      if PieceSet.available.includes?(values.pieces_name)
+      if pieces_changed
         @pieces_name = values.pieces_name
-        @pieces = PieceSet.open(values.pieces_name)
+        @pieces = (@piece_sets[@pieces_name] ||= PieceSet.open(values.pieces_name))
       end
       @coach = Chessclub.coach_from(values.provider, values.base_url.presence,
         values.model.presence, values.api_key.presence)
@@ -718,6 +723,14 @@ module Chessclub
         @trends.try(&.close)
         @trends = nil
         @picker = Picker.new(@user, @source, @pieces, @depth, @engine_preference)
+      else
+        if pieces_changed || depth_changed
+          @picker.try(&.update_context(@pieces, @depth))
+        end
+        if depth_changed
+          @preheat.try(&.cancel)
+          @preheat = nil
+        end
       end
     end
   end
@@ -876,8 +889,12 @@ module Chessclub
     @verdicts_saved : Bool = false
     @judgements : Hash(Int32, Judgement) = {} of Int32 => Judgement
     @judged : Int32 = 0
-    # Why there is no analysis, when there is none.
+    # Why there is no main analysis, when there is none.
     @engine_note : String? = nil
+    # A what-if branch engine failure — separate from @engine_note so a
+    # failed branch search never disables the main depth menu or claims
+    # the main engine is off.
+    @branch_note : String? = nil
     # The coach's column: the face, the conversation, the input.
     @panel : CoachPanel
     @eval_bar = EvalBar.new
@@ -1509,6 +1526,7 @@ module Chessclub
       @branch_engine = nil
       @branch = nil
       @branch_eval = nil
+      @branch_note = nil
       @selected = nil
     end
 
@@ -1516,6 +1534,7 @@ module Chessclub
     # A second stockfish: the game's analyst is busy walking the game.
     private def start_branch_eval : Nil
       @branch_eval = nil
+      @branch_note = nil
       branch = @branch || return
       if @depth.zero?
         @branch_engine.try(&.close)
@@ -1528,7 +1547,7 @@ module Chessclub
         begin
           engine = EngineBase.build(@engine_preference)
         rescue ex : Engine::Error
-          @engine_note = ex.message
+          @branch_note = ex.message
           return
         end
         @branch_engine = engine
@@ -1536,9 +1555,18 @@ module Chessclub
       begin
         engine.evaluate(branch.position.fen, effective_depth(@depth))
       rescue ex : Engine::Error
-        end_what_if
-        @engine_note = ex.message
+        fail_branch_engine(ex.message)
       end
+    end
+
+    # A failed branch engine closes itself so the next move builds a new
+    # one; the what-if stays open with a note in its strip, and the main
+    # engine and its depth menu are left alone.
+    private def fail_branch_engine(message : String?) : Nil
+      @branch_engine.try(&.close)
+      @branch_engine = nil
+      @branch_eval = nil
+      @branch_note = message
     end
 
     # Takes in the what-if evaluation when it has arrived. Frames keep
@@ -1557,8 +1585,7 @@ module Chessclub
           screen.request_frames
         end
       rescue ex : Engine::Error
-        end_what_if
-        @engine_note = ex.message
+        fail_branch_engine(ex.message)
       end
     end
 
@@ -1680,6 +1707,7 @@ module Chessclub
       @engine.try(&.close)
       @engine = nil
       @engine_note = nil
+      @branch_note = nil
       @judgements = {} of Int32 => Judgement
       @judged = 0
       start_analysis(depth) unless depth.zero?
@@ -1772,6 +1800,11 @@ module Chessclub
           size: 12, nowrap: true, color: screen.token_color(LibCui::Token::TextSecondary))
         screen.spacer
         end_what_if if screen.button(Lang.t("back to the game"))
+      end
+
+      if note = @branch_note
+        screen.text("#{Lang.t("what if")}: #{note}", size: 12,
+          color: screen.token_color(LibCui::Token::Warning))
       end
 
       if evaluation = @branch_eval
