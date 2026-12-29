@@ -110,6 +110,45 @@ module Chessclub
       state.material_lead.should eq(-1)
     end
 
+    it "reports full move numbers for the badge rather than half-move plies" do
+      # 67 full moves = 134 half-moves; a 67-move draw ends on move 67, not 134.
+      ucis = [] of String
+      67.times do
+        ucis << "g1f3" << "g8f6" << "f3g1" << "f6g8"
+      end
+      ucis = ucis.first(134)
+      game = Game.new
+      ucis.each { |uci| BoardStateSpecHelpers.play_uci(game, uci) }
+      game.to_end
+
+      end_state = BoardState.of(game)
+      end_state.line_size.should eq(134)
+      end_state.move_number.should eq(67)
+      end_state.move_total.should eq(67)
+
+      game.goto(0)
+      start_state = BoardState.of(game)
+      start_state.move_number.should eq(1)
+      start_state.move_total.should eq(67)
+
+      # Halfway through White's 40th move (ply 79): still on move 40.
+      game.goto(79)
+      BoardState.of(game).move_number.should eq(40)
+
+      # Branch forked at ply 4 (White to move on move 3): numbering follows
+      # the branch's own FEN fullmove counter, never game-start 1.
+      game.goto(4)
+      branch = Game.new(start_fen: game.position.fen)
+      BoardStateSpecHelpers.play_uci(branch, "g1f3", "g8f6")
+      b_state = BoardState.of(game, branch, 4)
+      b_state.move_number.should eq(3)
+      b_state.move_total.should eq(3)
+      branch.back
+      BoardState.of(game, branch, 4).move_number.should eq(3)
+      empty_branch = Game.new(start_fen: game.position.fen)
+      BoardState.of(game, empty_branch, 4).move_number.should eq(3)
+    end
+
     it "keys positions by placement, side to move, castling and ep, not move counters" do
       a = "8/8/8/8/8/8/4K3/4k3 w - - 0 1"
       b = "8/8/8/8/8/8/4K3/4k3 w - - 37 42"

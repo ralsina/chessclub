@@ -1749,7 +1749,7 @@ module Chessclub
              end
       screen.row(gap: 8) do
         screen.badge(@game.result.empty? ? Lang.t("playing") : @game.result, solid: true)
-        screen.badge(Lang.t("move %{n} of %{m}", n: state.ply, m: state.line_size))
+        screen.badge(Lang.t("move %{n} of %{m}", n: state.move_number, m: state.move_total))
         screen.badge(score.try(&.to_s) || "…", tone: tone)
         if label = @game.time_control_label
           screen.badge(label)

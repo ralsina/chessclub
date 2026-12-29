@@ -31,8 +31,12 @@ module Chessclub
     getter branch_start_ply : Int32?
     # Equivalent main-game ply for lookups that belong to the game line.
     getter game_ply : Int32
-    # Full move number at the cursor (FEN fullmove counter + moves since).
+    # Full move number at the cursor (scoresheet numbering: White's move
+    # and Black's reply share a number, Black-first starts on its n...).
     getter move_number : Int32
+    # Full move number of the last move on the active line: the "of m" in
+    # the move badge, so a 134-ply game reads as 67 moves, not 134.
+    getter move_total : Int32
     # SAN moves along the active line from the game's start to the cursor.
     getter line_moves : Array(String)
     # SAN moves made on the what-if branch itself (after the fork).
@@ -46,9 +50,16 @@ module Chessclub
                            @side_to_move : Side, @last_mover : Side?, @last_move : Move?,
                            @last_move_san : String?, @ply : Int32, @line_size : Int32,
                            @in_branch : Bool, @branch_start_ply : Int32?, @game_ply : Int32,
-                           @move_number : Int32, @line_moves : Array(String),
+                           @move_number : Int32, @move_total : Int32,
+                           @line_moves : Array(String),
                            @branch_moves : Array(String), @captured_by_white : Array(Kind),
                            @captured_by_black : Array(Kind), @material_lead : Int32)
+    end
+
+    private def self.fullmove_at(white_first : Bool, start : Int32, ply : Int32) : Int32
+      return start if ply <= 0
+
+      white_first ? start + (ply - 1) // 2 : start + ply // 2
     end
 
     # Identity key for matching evaluations to a position.
@@ -60,8 +71,9 @@ module Chessclub
     # what-if `branch` forked at `branch_at` when a branch is active.
     def self.of(game : Game, branch : Game? = nil, branch_at : Int32 = game.ply) : BoardState
       position = Position.new(game.start_fen)
-      start_fullmove = position.fen.split[5]?.try(&.to_i?) || 1
-      num = start_fullmove
+      start_fen_fields = position.fen.split(' ')
+      start_fullmove = start_fen_fields[5]?.try(&.to_i?) || 1
+      start_white_first = start_fen_fields[1]? != "b"
 
       line_moves = [] of String
       branch_moves = [] of String
@@ -70,7 +82,6 @@ module Chessclub
       last_mover : Side? = nil
       last_move : Move? = nil
       last_san : String? = nil
-      last_num = start_fullmove
 
       base_ply = branch ? branch_at.clamp(0, game.ply) : game.ply
       in_branch = !branch.nil?
@@ -85,7 +96,6 @@ module Chessclub
           last_mover = side_before
           last_move = move
           last_san = san
-          last_num = num
           line_moves << san
           if captured = move.captured
             if side_before.white?
@@ -95,7 +105,6 @@ module Chessclub
             end
           end
           position.play(move)
-          num += 1 if side_before.black?
         end
       end
 
@@ -115,12 +124,21 @@ module Chessclub
       lead = captured_by_white.sum { |kind| Review::PIECE_VALUES[kind] } -
              captured_by_black.sum { |kind| Review::PIECE_VALUES[kind] }
 
+      line_white_first = start_white_first
+      line_start_fullmove = start_fullmove
+      if branch
+        branch_parts = branch.start_fen.split(' ')
+        line_white_first = branch_parts[1]? != "b"
+        line_start_fullmove = branch_parts[5]?.try(&.to_i?) || 1
+      end
+
       fen = position.fen
       new(fen: fen, position_key: position_key(fen), position: position,
         side_to_move: position.side_to_move, last_mover: last_mover, last_move: last_move,
         last_move_san: last_san, ply: ply, line_size: line_size, in_branch: in_branch,
         branch_start_ply: branch_start, game_ply: in_branch ? base_ply : game.ply,
-        move_number: ply.zero? ? start_fullmove : last_num,
+        move_number: fullmove_at(line_white_first, line_start_fullmove, ply),
+        move_total: fullmove_at(line_white_first, line_start_fullmove, line_size),
         line_moves: line_moves, branch_moves: branch_moves,
         captured_by_white: captured_by_white, captured_by_black: captured_by_black,
         material_lead: lead)
