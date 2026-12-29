@@ -203,4 +203,80 @@ module Chessclub
       end
     end
   end
+
+  class PracticeScreen
+    def test_board_state : BoardState
+      board_state
+    end
+
+    def test_load_game(game : Game) : Nil
+      @game = game
+    end
+  end
+
+  class PuzzlesScreen
+    def test_board_state : BoardState
+      board_state
+    end
+
+    def test_set_puzzle_game(game : Game) : Nil
+      @puzzle_game = game
+    end
+  end
+
+  describe "BoardState on practice and puzzle screens" do
+    it "PracticeScreen shares a cursor-accurate BoardState and full-move status numbers without frame resets" do
+      game = Game.load("1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 *")
+      game.goto(5)
+      sut = PracticeScreen.new(PieceSet.open(PieceSet::BUNDLED), 0, "faile", "ralsina")
+      sut.test_load_game(game)
+      begin
+        at_five = sut.test_board_state
+        at_five.ply.should eq(5)
+        at_five.position.fen.should eq(game.position.fen)
+        at_five.move_number.should eq(3)
+        at_five.move_total.should eq(3)
+        at_five.last_move_san.should eq("Bc4")
+
+        # Moving the cursor without resetting a per-frame cache still updates.
+        game.goto(2)
+        at_two = sut.test_board_state
+        at_two.ply.should eq(2)
+        at_two.position.fen.should eq(game.position.fen)
+        at_two.move_number.should eq(1)
+        at_two.move_total.should eq(3)
+        at_two.last_move_san.should eq("e5")
+
+        # Undo truncates the game and the snapshot follows immediately.
+        game.to_end
+        sut.test_load_game(game)
+        sut.undo
+        after_undo = sut.test_board_state
+        after_undo.ply.should eq(game.ply)
+        after_undo.line_size.should eq(4)
+        after_undo.move_total.should eq(2)
+      ensure
+        sut.close
+      end
+    end
+
+    it "PuzzlesScreen board state follows puzzle replacement and cursor" do
+      sut = PuzzlesScreen.new([] of Summary, PieceSet.open(PieceSet::BUNDLED), 10, "faile", "ralsina", nil)
+      first = Game.load("1. e4 e5 2. Nf3 Nc6 *")
+      first.goto(3)
+      sut.test_set_puzzle_game(first)
+      st = sut.test_board_state
+      st.ply.should eq(3)
+      st.position.fen.should eq(first.position.fen)
+      st.last_move_san.should eq("Nf3")
+
+      second = Game.load("1. d4 d5 2. c4 e6 *")
+      second.goto(2)
+      sut.test_set_puzzle_game(second)
+      st2 = sut.test_board_state
+      st2.ply.should eq(2)
+      st2.position.fen.should eq(second.position.fen)
+      st2.last_move_san.should eq("d5")
+    end
+  end
 end

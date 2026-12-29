@@ -1,5 +1,6 @@
 require "./cui"
 require "./board"
+require "./board_state"
 require "./game"
 require "./engine"
 require "./cache"
@@ -94,6 +95,8 @@ module Chessclub
     @solved : Array(Bool)
     @puzzle_game : Game
     @selected : Square? = nil
+    @board_state_cache : BoardState? = nil
+    @board_state_key : {UInt64, Int32, Int32}? = nil
     @engine : EngineBase? = nil
     @thinking : Bool = false
     @attempt_move : Move? = nil
@@ -230,7 +233,7 @@ module Chessclub
     private def click(square : Square) : Nil
       return if solved? || @thinking
 
-      position = @puzzle_game.position
+      position = board_state.position
       if from = @selected
         if move = position.move(from, square)
           attempt(move)
@@ -373,12 +376,28 @@ module Chessclub
       end
     end
 
+    # One snapshot of the puzzle's position on screen, keyed to the game
+    # instance, cursor and length so replacing or stepping the puzzle
+    # never draws a stale board.
+    private def board_state : BoardState
+      key = {@puzzle_game.object_id, @puzzle_game.ply, @puzzle_game.size}
+      if cached = @board_state_cache
+        return cached if @board_state_key == key
+      end
+      built = BoardState.of(@puzzle_game)
+      @board_state_key = key
+      @board_state_cache = built
+      built
+    end
+
     private def draw_board(screen : Cui::Frame, size : Int32) : Square?
-      position = @puzzle_game.position
+      state = board_state
+      position = state.position
       board = Board.new(position.fen)
       board.piece_set = @pieces
       board.flipped = puzzle.try(&.side.black?) || false
       board.flight = @flight
+      board.last_move = state.last_move.try { |move| {move.from, move.to} }
       if hint_mark = hint_mark_for
         board.hint = hint_mark
       end

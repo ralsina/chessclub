@@ -1,5 +1,6 @@
 require "./cui"
 require "./board"
+require "./board_state"
 require "./game"
 require "./engine"
 require "./trends"
@@ -87,6 +88,8 @@ module Chessclub
     @review_pgn : String? = nil
     @mark : PieceMark
     @eval_bar : EvalBar = EvalBar.new
+    @board_state_cache : BoardState? = nil
+    @board_state_key : {UInt64, Int32, Int32}? = nil
     # The engine's answer, held until the delay has passed, and the
     # piece gliding onto its square while the frames keep coming.
     @held : Evaluation? = nil
@@ -289,7 +292,7 @@ module Chessclub
     def click(square : Square) : Nil
       return unless my_turn?
 
-      position = @game.position
+      position = board_state.position
       if from = @selected
         if move = position.move(from, square)
           if played_san = @game.play(move)
@@ -413,14 +416,15 @@ module Chessclub
     private def update_bar : Nil
       return unless @eval_visible
 
-      ply = @game.ply
+      state = board_state
+      ply = state.ply
       if score = @bar_scores[ply]?
         @eval_bar.show(score)
       elsif !@bar_pending && !@thinking && !@held && (engine = @engine)
         @bar_pending = true
         @bar_ply = ply
         begin
-          engine.evaluate(@game.position.fen, 8)
+          engine.evaluate(state.position.fen, 8)
         rescue Engine::Error
           release_engine
         end
@@ -715,13 +719,28 @@ module Chessclub
       @flight = Flight.new(move, piece, nil, true, Time.instant)
     end
 
+    # One snapshot of the practice position, rebuilt whenever the game
+    # object, cursor or length changes — including mid-frame clicks,
+    # undos and arrow-key browsing — so no view reads a stale position.
+    private def board_state : BoardState
+      key = {@game.object_id, @game.ply, @game.size}
+      if cached = @board_state_cache
+        return cached if @board_state_key == key
+      end
+      built = BoardState.of(@game)
+      @board_state_key = key
+      @board_state_cache = built
+      built
+    end
+
     private def draw_board(screen : Cui::Frame, size : Int32) : Square?
-      position = @game.position
+      state = board_state
+      position = state.position
       board = Board.new(position.fen)
       board.piece_set = @pieces
       board.flipped = @my_side.black?
       board.flight = @flight
-      board.last_move = @game.last_move.try { |move| {move.from, move.to} }
+      board.last_move = state.last_move.try { |move| {move.from, move.to} }
       if from = @selected
         board.selected = from
         board.marks = position.legal_moves.select { |move| move.from == from }.map(&.to)
@@ -740,7 +759,7 @@ module Chessclub
             color: screen.token_color(LibCui::Token::TextMuted))
         end
       elsif @game.ply < @game.size
-        screen.text(Lang.t("Move %{n} of %{m}", n: @game.ply, m: @game.size), font: LibCui::Font::Mono)
+        screen.text(Lang.t("Move %{n} of %{m}", n: board_state.move_number, m: board_state.move_total), font: LibCui::Font::Mono)
       else
         screen.text(Lang.t("Your move"), font: LibCui::Font::Mono)
       end
