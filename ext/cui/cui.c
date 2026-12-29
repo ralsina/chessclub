@@ -68744,14 +68744,21 @@ static uint8_t cui__gamma_lut[256];
 static bool cui__gamma_ready;
 
 static void cui__atlas_grow(cui_ctx *ui) {
-    int nw = ui->atlas_w * 2, nh = ui->atlas_h * 2;
+    int old_w = ui->atlas_w, old_h = ui->atlas_h;
+    int nw = old_w * 2, nh = old_h * 2;
     uint8_t *na = cui__alloc(ui, (size_t)nw * (size_t)nh);
     memset(na, 0, (size_t)nw * (size_t)nh);
-    for (int y = 0; y < ui->atlas_h; y++) memcpy(na + (size_t)y * (size_t)nw, ui->atlas + (size_t)y * (size_t)ui->atlas_w, (size_t)ui->atlas_w);
+    for (int y = 0; y < old_h; y++) memcpy(na + (size_t)y * (size_t)nw, ui->atlas + (size_t)y * (size_t)old_w, (size_t)old_w);
     cui__free(ui, ui->atlas);
     ui->atlas = na;
-    /* glyph uvs are computed from atlas size at draw time, so cached glyphs stay valid */
+    /* glyph pixel positions stay valid on grow, but UVs of glyph quads already
+     * emitted into this frame's draw list were computed with the old size */
     ui->atlas_w = nw; ui->atlas_h = nh;
+    float sx = (float)old_w / (float)nw, sy = (float)old_h / (float)nh;
+    for (int i = 0; i < ui->dl.vtx_count; i++) {
+        cui_vertex *v = &ui->dl.vtx[i];
+        if ((int)v->mode == CUI_SHADE_TEXT) { v->u *= sx; v->v *= sy; }
+    }
     ui->atlas_dirty = true;
     ui->dirty_x0 = 0; ui->dirty_y0 = 0; ui->dirty_x1 = nw; ui->dirty_y1 = nh;
 }
@@ -69198,7 +69205,6 @@ static void cui__draw_run(cui_ctx *ui, cui_font font, float size, float x, float
     float baseline = y + base->ascent * size;
     if (base->is_icon) baseline = y + size;
     float by_px = roundf(baseline * s);
-    float inv_w = 1.0f / (float)ui->atlas_w, inv_h = 1.0f / (float)ui->atlas_h;
     cui__glyph_iter it;
     cui__iter_init(&it, ui, font, size, text, len, tabular);
     while (cui__iter_next(&it)) {
@@ -69228,6 +69234,7 @@ static void cui__draw_run(cui_ctx *ui, cui_font font, float size, float x, float
         }
         cui_glyph *g = cui__glyph_get(ui, it.gfont, it.gi, gs_px, subpx);
         if (!g || !g->w) continue;
+        float inv_w = 1.0f / (float)ui->atlas_w, inv_h = 1.0f / (float)ui->atlas_h;
         float qx0 = fl + g->x0, qy0 = gy + g->y0;
         cui__draw_glyph_quad(ui, qx0, qy0, qx0 + g->w, qy0 + g->h,
                              g->ax * inv_w, g->ay * inv_h, (g->ax + g->w) * inv_w, (g->ay + g->h) * inv_h, gc);
