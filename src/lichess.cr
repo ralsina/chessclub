@@ -107,8 +107,9 @@ module Chessclub
 
       return "daily" if control.matches?(/^1\/|^\*/)
 
-      if match = control.match(/^(\d+)\+(\d+)$/)
-        TimeClass.of(match[1].to_i, match[2].to_i)
+      if match = control.match(/^(\d+)(?:\+(\d+))?$/)
+        increment = match[2]?.try(&.to_i) || 0
+        TimeClass.of(match[1].to_i, increment)
       else
         "?"
       end

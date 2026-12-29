@@ -73,13 +73,15 @@ module Chessclub
   end
 
   # Which of chess.com's classes a time control falls in, by the time a
-  # player could have over the game.
+  # player could have over the game (base + 40×increment). Boundaries
+  # follow chess.com: bullet under 3 min, blitz under 10 min (so 10+0 is
+  # rapid, as chess.com's API and review both call it), rapid under 30 min.
   module TimeClass
     def self.of(base : Int32, increment : Int32) : String
       total = base + increment * 40
-      if total < 179
+      if total < 180
         "bullet"
-      elsif total < 780
+      elsif total < 600
         "blitz"
       elsif total < 1800
         "rapid"

@@ -168,7 +168,7 @@ module Chessclub
 
     # Nothing to say for a control the headers do not really give:
     # "-" (no clock) and "?" are placeholders, not labels.
-    def time_control_label : String?
+    def time_control_label(known_class : String? = nil) : String?
       control = @headers["TimeControl"]? || return
       return "daily" if control.matches?(/^1\//)
 
@@ -177,7 +177,12 @@ module Chessclub
         base = match[1].to_i
         increment = match[2]?.try(&.to_i) || 0
         label = (base % 60).zero? ? "#{base // 60}+#{increment}" : "#{base}s+#{increment}"
-        "#{label} #{TimeClass.of(base, increment)}"
+        time_class = if known_class && !known_class.empty? && known_class != "?"
+                       known_class
+                     else
+                       TimeClass.of(base, increment)
+                     end
+        "#{label} #{time_class}"
       elsif control.matches?(/^[\d.+\-*:]+$/) || control == "?"
         nil
       else

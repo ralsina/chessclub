@@ -313,7 +313,7 @@ module Chessclub
       elsif trends.frame(screen) == :stay && (asked = trends.take_open_ply)
         summary, ply = asked
         review = Window.new(Game.load(summary.pgn), pieces, depth, coach, backable: true,
-          user: user || "", engine: engine, ply: ply)
+          user: user || "", engine: engine, ply: ply, time_class: summary.time_class)
       end
     end
   end
@@ -550,7 +550,7 @@ module Chessclub
           # The review sits over the trends view; leaving it comes back
           # here.
           @review = Window.new(Game.load(summary.pgn), @pieces, @depth, @coach, backable: true, user: @user,
-            engine: @engine_preference, ply: ply)
+            engine: @engine_preference, ply: ply, time_class: summary.time_class)
         end
       elsif practice = @practice
         drive_practice(screen, practice)
@@ -624,8 +624,9 @@ module Chessclub
     # settings, and the quiet cache warmer underneath it all.
     private def drive_picker(screen : Cui::Frame, picker : Picker) : Nil
       if text = picker.frame(screen)
+        summary = picker.games.find { |item| item.pgn == text }
         @review = Window.new(Game.load(text), @pieces, @depth, @coach, backable: true, user: @user,
-          engine: @engine_preference)
+          engine: @engine_preference, time_class: summary.try(&.time_class))
       elsif picker.trends_requested?
         @trends = TrendsScreen.new(picker.games, @user, @pieces, @depth, @coach, @engine_preference)
       elsif picker.practice_requested?
@@ -881,6 +882,7 @@ module Chessclub
     # off the script, their tried moves on it, and the engine's word on
     # the position they reached. Its engine is its own, closed on exit.
     @branch : Game? = nil
+    @time_class_hint : String? = nil
     @branch_at : Int32 = 0
     @branch_engine : EngineBase? = nil
     # Which engine the player asked for: auto, stockfish or faile.
@@ -935,8 +937,10 @@ module Chessclub
     @layout : Layout
 
     def initialize(@game : Game, @pieces : PieceSet, @depth : Int32, coach : Coach::Config?,
-                   backable : Bool = false, @user : String = "", engine : String = "auto", ply : Int32? = nil)
+                   backable : Bool = false, @user : String = "", engine : String = "auto", ply : Int32? = nil,
+                   time_class : String? = nil)
       @engine_preference = engine
+      @time_class_hint = time_class
       # Opened on a move, as from the trends view's worst moments.
       @game.goto(ply) if ply && ply >= 0 && ply <= @game.size
       @openings = Openings::Lookup.new
@@ -1768,7 +1772,7 @@ module Chessclub
         screen.badge(@game.result.empty? ? Lang.t("playing") : @game.result, solid: true)
         screen.badge(Lang.t("move %{n} of %{m}", n: state.move_number, m: state.move_total))
         screen.badge(score.try(&.to_s) || "…", tone: tone)
-        if label = @game.time_control_label
+        if label = @game.time_control_label(@time_class_hint)
           screen.badge(label)
         end
       end
