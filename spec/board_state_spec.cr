@@ -3,6 +3,31 @@ require "../src/chessclub"
 
 module Chessclub
   class Window
+    def test_open_branch_state(branch : Game?, at : Int32) : Nil
+      @branch = branch
+      @branch_at = at
+    end
+
+    def test_branch_open? : Bool
+      !@branch.nil?
+    end
+
+    def test_to_the_game(where : Symbol) : Nil
+      to_the_game(where)
+    end
+
+    def test_step_back : Nil
+      step_back
+    end
+
+    def test_step_forward : Nil
+      step_forward
+    end
+
+    def test_moves_height_for(moves_h : Int32) : Int32
+      moves_height_for(moves_h)
+    end
+
     def test_set_verdicts(verdicts : Hash(Int32, Verdict)) : Nil
       @verdicts = verdicts
     end
@@ -221,6 +246,57 @@ module Chessclub
 
     def test_set_puzzle_game(game : Game) : Nil
       @puzzle_game = game
+    end
+  end
+
+  describe "what-if navigation visibility and controls" do
+    it "skip to start/end acts on the branch while open and leaves the game alone" do
+      game = Game.load("1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 *")
+      game.goto(6)
+      branch = Game.new(start_fen: game.position.fen)
+      BoardStateSpecHelpers.play_uci(branch, "c4b5", "a7a6", "b5a4")
+
+      window = Window.new(game, PieceSet.open(PieceSet::BUNDLED), 0, nil, engine: "faile")
+      begin
+        window.test_open_branch_state(branch, 6)
+        window.test_to_the_game(:end)
+        branch.ply.should eq(3)
+        window.test_branch_open?.should be_true
+        game.ply.should eq(6)
+
+        window.test_to_the_game(:start)
+        branch.ply.should eq(0)
+        window.test_branch_open?.should be_true
+
+        window.test_step_forward
+        branch.ply.should eq(1)
+        window.test_step_back
+        branch.ply.should eq(0)
+        # Stepping back from branch start returns to the game cursor.
+        window.test_step_back
+        window.test_branch_open?.should be_false
+        game.ply.should eq(6)
+
+        window.test_to_the_game(:end)
+        game.ply.should eq(6)
+        window.test_to_the_game(:start)
+        game.ply.should eq(0)
+      ensure
+        window.close
+      end
+    end
+
+    it "budgets moves scroll height to leave room for the what-if strip" do
+      window = Window.new(Game.load("1. e4 e5 *"), PieceSet.open(PieceSet::BUNDLED), 0, nil, engine: "faile")
+      begin
+        normal_h = window.test_moves_height_for(300)
+        window.test_open_branch_state(Game.load("1. e4 e5 *"), 2)
+        branch_h = window.test_moves_height_for(300)
+        branch_h.should be < normal_h
+        window.test_moves_height_for(140).should be >= 110
+      ensure
+        window.close
+      end
     end
   end
 

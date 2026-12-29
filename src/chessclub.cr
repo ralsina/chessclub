@@ -1045,10 +1045,18 @@ module Chessclub
     # is just the row height. The move lands a screenful down, but in a
     # short list that would push it below the fold, so it is never
     # scrolled past the bottom of view.
+    WHAT_IF_MOVES_RESERVE = 170
+
+    # Scoresheet scroll height, giving back room to the what-if strip when
+    # a line is open so the column below the card stays inside the window.
+    private def moves_height_for(moves_h : Int32) : Int32
+      {moves_h - (@branch ? WHAT_IF_MOVES_RESERVE : 0), 110}.max
+    end
+
     private def moves_offset_for(ply : Int32) : Float64
       pitch = @game.clocks.present? ? TIMED_MOVE_ROW_HEIGHT : MOVE_ROW_HEIGHT
       top = ((ply // 2) * pitch).to_f32
-      {top - MOVE_IN_VIEW, top + pitch - @layout.moves_h, 0.0}.max.to_f64
+      {top - MOVE_IN_VIEW, top + pitch - moves_height_for(@layout.moves_h), 0.0}.max.to_f64
     end
 
     def frame(screen : Cui::Frame) : Symbol
@@ -1195,10 +1203,14 @@ module Chessclub
       end
     end
 
-    # Left the line for the game itself, at one of its ends.
+    # To an end of the active line: the what-if line's ends while a line
+    # is open, the game's ends otherwise.
     private def to_the_game(where : Symbol) : Nil
-      end_what_if
-      where == :start ? @game.to_start : @game.to_end
+      if branch = @branch
+        branch.goto(where == :start ? 0 : branch.size)
+      else
+        where == :start ? @game.to_start : @game.to_end
+      end
     end
 
     # The review behind a spinner until the engine and the coach have
@@ -1282,12 +1294,14 @@ module Chessclub
         screen.heading("#{@game.white_with_elo} – #{@game.black_with_elo}", 3)
         draw_facts(screen)
         draw_engine_line(screen) unless @layout.narrow
+        # Controls sit right above the scoresheet: what-if notes and
+        # candidate lines above them can then never push them off screen.
+        draw_navigation(screen)
         screen.card(pad_x: 10, pad_y: 8) do
           draw_moves(screen)
         end
         draw_graph(screen) unless @layout.narrow
         draw_moments(screen)
-        draw_navigation(screen)
         if text = @game.outcome
           screen.text(Lang.outcome(text), color: screen.token_color(LibCui::Token::TextSecondary)) unless @layout.narrow
         end
@@ -1892,7 +1906,7 @@ module Chessclub
     end
 
     private def draw_moves(screen : Cui::Frame) : Nil
-      screen.scroll(id: "moves", height: @layout.moves_h) do
+      screen.scroll(id: "moves", height: moves_height_for(@layout.moves_h)) do
         # The labels: which column is whose, and the move numbers.
         screen.row(gap: 8) do
           screen.fixed_box(LibCui::Dir::Row, 26, gap: 0) do
@@ -2074,16 +2088,17 @@ module Chessclub
     end
 
     private def draw_navigation(screen : Cui::Frame) : Nil
+      state = board_state
       screen.row(gap: 4) do
         # Every button says whether it has anywhere to go: dimmed when
         # it has not, so the row tells you where you are.
-        if screen.icon_button(Cui::CUI_ICON_SKIP_BACK, "To the start", disabled: @branch.nil? && @game.ply.zero?)
+        if screen.icon_button(Cui::CUI_ICON_SKIP_BACK, "To the start", disabled: state.ply.zero?)
           to_the_game(:start)
         elsif screen.icon_button(Cui::CUI_ICON_CHEVRON_LEFT, "Back a move", disabled: !can_step_back?)
           step_back
         elsif screen.icon_button(Cui::CUI_ICON_CHEVRON_RIGHT, "Forward a move", disabled: !can_step_forward?)
           step_forward
-        elsif screen.icon_button(Cui::CUI_ICON_SKIP_FORWARD, "To the end", disabled: @branch.nil? && @game.ply >= @game.size)
+        elsif screen.icon_button(Cui::CUI_ICON_SKIP_FORWARD, "To the end", disabled: state.ply >= state.line_size)
           to_the_game(:end)
         end
         # The key moments, the same way the keys do it.
