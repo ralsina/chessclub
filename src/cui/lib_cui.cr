@@ -500,6 +500,7 @@ lib LibCui
   fun app_create = cui_app_create(desc : AppDesc*) : Void*
   fun app_destroy = cui_app_destroy(app : Void*)
   fun app_frame = cui_app_frame(app : Void*) : UInt8
+  fun frame_count = cui_frame_count(ui : Void*) : UInt64
   fun app_ui = cui_app_ui(app : Void*) : Void*
   fun app_set_title = cui_app_set_title(app : Void*, title : LibC::Char*)
   fun app_quit = cui_app_quit(app : Void*)

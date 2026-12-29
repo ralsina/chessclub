@@ -457,26 +457,31 @@ module Cui
                user : Void* = Pointer(Void).null) : LibCui::CanvasResult
       # Paint callbacks run at the end of the frame, when the build code is
       # long gone, and the library keeps only the raw `user` pointer in its
-      # own memory — which the collector does not scan. Whatever is behind
-      # it is kept here until the first canvas of the next frame lets go.
-      if @canvas_users_hot
-        # Keep the previous generation alive too: if the render pipeline
-        # paints a frame after the next one's build began, its paint
-        # callbacks would otherwise walk memory already handed back.
-        @canvas_users_prev.clear
-        @canvas_users_prev = @canvas_users
-        @canvas_users = [] of Void*
-        @canvas_users_hot = false
-      end
-      @canvas_users << user unless user.null?
-      @canvas_users_hot = true
+      # own memory — which the collector does not scan. Keep every canvas's
+      # `user` pointer by CUI frame number (kept for several frames in case
+      # painting trails building), never per canvas call.
+      retain_canvas_user(user, LibCui.frame_count(@ui))
       LibCui.canvas(@ui, id, fixed_size(width), fixed_size(height), paint, user, 0)
     end
 
-    # The boxes passed to canvases of the frame being painted.
-    @canvas_users : Array(Void*) = [] of Void*
-    @canvas_users_prev : Array(Void*) = [] of Void*
-    @canvas_users_hot : Bool = false
+    # Recent frame builds' canvas `user` pointers: CUI paints the previous
+    # frame at the start of the next app_frame, before that frame's build,
+    # so holding four builds covers pipelined or delayed paints too.
+    # Rotating on each canvas call instead dropped all but the last two
+    # canvases before a frame was painted (collecting temporary Boards).
+    @canvas_user_generations : Array(Array(Void*)) = [] of Array(Void*)
+    @canvas_users_frame_no : UInt64? = nil
+
+    private def retain_canvas_user(user : Void*, frame_no : UInt64) : Nil
+      return if user.null?
+
+      unless @canvas_users_frame_no == frame_no
+        @canvas_user_generations.unshift([] of Void*)
+        @canvas_user_generations.pop if @canvas_user_generations.size > 4
+        @canvas_users_frame_no = frame_no
+      end
+      @canvas_user_generations[0] << user
+    end
 
     # Asks for the next frame to come at once, for as long as this is
     # called on each frame. CUI otherwise draws only when something happens:
