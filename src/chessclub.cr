@@ -2,6 +2,7 @@ require "docopt"
 require "docopt/config"
 require "./board"
 require "./board_state"
+require "./scoresheet"
 require "./game"
 require "./openings"
 require "./cache"
@@ -1055,7 +1056,9 @@ module Chessclub
 
     private def moves_offset_for(ply : Int32) : Float64
       pitch = @game.clocks.present? ? TIMED_MOVE_ROW_HEIGHT : MOVE_ROW_HEIGHT
-      top = ((ply // 2) * pitch).to_f32
+      limit = @branch ? @branch_at : @game.size
+      row_index = Scoresheet.row_index_for_ply(Scoresheet.rows(@game, limit), ply)
+      top = (row_index * pitch).to_f32
       {top - MOVE_IN_VIEW, top + pitch - moves_height_for(@layout.moves_h), 0.0}.max.to_f64
     end
 
@@ -1909,7 +1912,7 @@ module Chessclub
       screen.scroll(id: "moves", height: moves_height_for(@layout.moves_h)) do
         # The labels: which column is whose, and the move numbers.
         screen.row(gap: 8) do
-          screen.fixed_box(LibCui::Dir::Row, 26, gap: 0) do
+          screen.fixed_box(LibCui::Dir::Row, 36, gap: 0) do
             screen.text("#", nowrap: true, size: 12,
               color: screen.token_color(LibCui::Token::TextMuted))
           end
@@ -1928,49 +1931,18 @@ module Chessclub
         row_height = @game.clocks.present? ? TIMED_MOVE_ROW_HEIGHT : MOVE_ROW_HEIGHT
         # On a what-if line the sheet shows the current line: the game
         # up to where it diverged, a marker, then the line's own moves.
-        game_rows = @branch ? (@branch_at + 1) // 2 : (@game.size + 1) // 2
-        game_rows.times do |index|
+        limit_ply = @branch ? @branch_at : @game.size
+        rows = Scoresheet.rows(@game, limit_ply)
+        rows.each_with_index do |row, index|
           # Every row the same height, whatever it carries — a badge chip
           # is taller than a line of text — and every other one tinted.
           screen.row(gap: 8, height: row_height,
             background_color: index.even? ? screen.token_color(LibCui::Token::SurfaceMuted) : nil) do
-            screen.fixed_box(LibCui::Dir::Row, 26, gap: 0) do
-              screen.text("#{index + 1}.", nowrap: true, font: LibCui::Font::Mono)
+            screen.fixed_box(LibCui::Dir::Row, 36, gap: 0) do
+              screen.text(row.label, nowrap: true, font: LibCui::Font::Mono)
             end
-            [index * 2 + 1, index * 2 + 2].each do |ply|
-              next if ply > @game.size
-
-              # Every move sits in a cell of the same width, so the second
-              # column lines up however long the moves of the first are, and
-              # before the engine has marked anything. Inside the cell, the
-              # move, its mark and its evaluation each keep a slot of their
-              # own, so all four numbers of a row sit in columns.
-              screen.fixed_box(LibCui::Dir::Row, @layout.cell_w, gap: 6) do
-                screen.fixed_box(LibCui::Dir::Column, @layout.san_w, gap: 2) do
-                  screen.row do
-                    variant = ply == @game.ply ? LibCui::ButtonVariant::Primary : LibCui::ButtonVariant::Ghost
-                    # CUI knows a button by its text, so the move's number is put
-                    # after "###": shown is what precedes it, and two moves written
-                    # alike (Nf6 twice in a game) stay two buttons.
-                    if screen.button("#{@game.moves[ply - 1]}###move-#{ply}", variant: variant)
-                      end_what_if
-                      @game.goto(ply)
-                    end
-                  end
-                  if clock = @game.clock_at(ply)
-                    screen.text(clock_text(clock), nowrap: true, size: 11,
-                      font: LibCui::Font::Mono,
-                      color: screen.token_color(LibCui::Token::TextMuted))
-                    fraction = (clock / initial_time).clamp(0.0, 1.0)
-                    bar_w = (@layout.san_w.to_f32 * fraction).clamp(4.0, @layout.san_w.to_f32)
-                    screen.fixed_box(LibCui::Dir::Row, bar_w, gap: 0, height: 5,
-                      background_color: time_color(fraction), radius: 2.0_f32) do
-                    end
-                  end
-                end
-                draw_mark(screen, ply)
-              end
-            end
+            draw_move_cell(screen, row.white_ply)
+            draw_move_cell(screen, row.black_ply)
           end
         end
 
@@ -2038,6 +2010,43 @@ module Chessclub
             end
           end
         end
+      end
+    end
+
+    # One scoresheet cell: the move button, its clock and its mark — or an
+    # empty cell of the same width (a Black-first FEN's leading n... row).
+    private def draw_move_cell(screen : Cui::Frame, ply : Int32?) : Nil
+      screen.fixed_box(LibCui::Dir::Row, @layout.cell_w, gap: 6) do
+        next unless p = ply
+
+        # Every move sits in a cell of the same width, so the second
+        # column lines up however long the moves of the first are, and
+        # before the engine has marked anything. Inside the cell, the
+        # move, its mark and its evaluation each keep a slot of their
+        # own, so all four numbers of a row sit in columns.
+        screen.fixed_box(LibCui::Dir::Column, @layout.san_w, gap: 2) do
+          screen.row do
+            variant = p == @game.ply ? LibCui::ButtonVariant::Primary : LibCui::ButtonVariant::Ghost
+            # CUI knows a button by its text, so the move's number is put
+            # after "###": shown is what precedes it, and two moves written
+            # alike (Nf6 twice in a game) stay two buttons.
+            if screen.button("#{@game.moves[p - 1]}###move-#{p}", variant: variant)
+              end_what_if
+              @game.goto(p)
+            end
+          end
+          if clock = @game.clock_at(p)
+            screen.text(clock_text(clock), nowrap: true, size: 11,
+              font: LibCui::Font::Mono,
+              color: screen.token_color(LibCui::Token::TextMuted))
+            fraction = (clock / initial_time).clamp(0.0, 1.0)
+            bar_w = (@layout.san_w.to_f32 * fraction).clamp(4.0, @layout.san_w.to_f32)
+            screen.fixed_box(LibCui::Dir::Row, bar_w, gap: 0, height: 5,
+              background_color: time_color(fraction), radius: 2.0_f32) do
+            end
+          end
+        end
+        draw_mark(screen, p)
       end
     end
 
