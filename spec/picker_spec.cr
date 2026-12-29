@@ -56,4 +56,117 @@ module Chessclub
       facts.accuracy.should be_nil
     end
   end
+
+  module FilterFixtures
+    PGN_SICILIAN = %([Event "Live"]\n[White "ralsina"]\n[Black "Ana"]\n[Opening "Sicilian Defense"]\n[Variation "Najdorf"]\n\n1. e4 c5 1/2-1/2)
+
+    def self.summary(white : String, black : String, wr : String, br : String, url : String, pgn : String = "1. e4 e5 1/2-1/2") : Summary
+      Summary.new(url, white, black, wr, br, "blitz", true, 1_769_000_000_i64, pgn)
+    end
+  end
+
+  describe GameFilter do
+    u = "ralsina"
+    g_white_win = FilterFixtures.summary("ralsina", "Ana", "win", "checkmated", "u1")
+    g_black_loss = FilterFixtures.summary("Ben", "ralsina", "win", "checkmated", "u2")
+    g_black_draw = FilterFixtures.summary("Carla", "ralsina", "agreed", "agreed", "u3")
+    g_sicilian = FilterFixtures.summary("ralsina", "Ana María", "agreed", "agreed", "u4", FilterFixtures::PGN_SICILIAN)
+    games = [g_white_win, g_black_loss, g_black_draw, g_sicilian]
+
+    it "is inactive until a query or choice is set and ignores blank text" do
+      GameFilter.new.active?.should be_false
+      GameFilter.new(opponent: "   ", opening: "\t ").active?.should be_false
+      GameFilter.new(opponent: "ana").active?.should be_true
+      GameFilter.new(result: :win).active?.should be_true
+      GameFilter.new(side: :black).active?.should be_true
+    end
+
+    it "matches opponent by case-insensitive substring and result and side together" do
+      GameFilter.new(opponent: "ANA").select(games, [] of Facts, u).map(&.[0].url).should eq(["u1", "u4"])
+      GameFilter.new(opponent: "an").select(games, [] of Facts, u).map(&.[0].url).should eq(["u1", "u4"])
+      GameFilter.new(result: :win).select(games, [] of Facts, u).map(&.[0].url).should eq(["u1"])
+      GameFilter.new(result: :loss).select(games, [] of Facts, u).map(&.[0].url).should eq(["u2"])
+      GameFilter.new(result: :draw).select(games, [] of Facts, u).map(&.[0].url).should eq(["u3", "u4"])
+      GameFilter.new(side: :white).select(games, [] of Facts, u).map(&.[0].url).should eq(["u1", "u4"])
+      GameFilter.new(side: :black).select(games, [] of Facts, u).map(&.[0].url).should eq(["u2", "u3"])
+      GameFilter.new(result: :draw, side: :white).select(games, [] of Facts, u).map(&.[0].url).should eq(["u4"])
+    end
+
+    it "matches opening names and defenses from facts or PGN header, and combines with opponent" do
+      facts = [Facts::NONE, Facts::NONE, Facts::NONE,
+               Facts.new(Position::START, 2, "B90 · Sicilian Defense, Najdorf", nil, nil)]
+      GameFilter.new(opening: "sicilian").select(games, facts, u).map(&.[0].url).should eq(["u4"])
+      # Defense search also matches plain header text like "Caro-Kann Defense".
+      caro = FilterFixtures.summary("Ana", "ralsina", "win", "checkmated", "u5",
+        %([Event "x"]\n[Opening "Caro-Kann Defense"]\n\n1. e4 c6 1-0))
+      GameFilter.new(opening: "caro-kann DEFENSE").matches?(caro, nil, u).should be_true
+      # Header fallback works when facts are not computed yet (Facts::NONE).
+      GameFilter.new(opening: "najdorf").select([g_sicilian], [] of Facts, u).map(&.[0].url).should eq(["u4"])
+      GameFilter.new(opening: "sicilian", opponent: "maría").select(games, facts, u).map(&.[0].url).should eq(["u4"])
+      GameFilter.new(opening: "sicilian", opponent: "ben").select(games, facts, u).should be_empty
+    end
+
+    it "keeps facts attached to their own game when filtering" do
+      facts = games.map_with_index { |_, i| Facts.new(Position::START, i + 10, "open-#{i}", nil, nil) }
+      pairs = GameFilter.new(opponent: "ana").select(games, facts, u)
+      pairs.size.should eq(2)
+      pairs[0][0].url.should eq("u1")
+      pairs[0][1].opening.should eq("open-0")
+      pairs[1][0].url.should eq("u4")
+      pairs[1][1].opening.should eq("open-3")
+    end
+  end
+
+  class Picker
+    def test_setup(user : String, games : Array(Summary), facts : Array(Facts)) : Nil
+      @user = user
+      @games = games
+      @facts = facts
+    end
+
+    def test_set_filters(opponent : String = "", opening : String = "", result_index : Int32 = 0, side_index : Int32 = 0) : Nil
+      write_filter_buffer(@opponent_filter_buf, opponent)
+      write_filter_buffer(@opening_filter_buf, opening)
+      @filter_result_index = result_index
+      @filter_side_index = side_index
+    end
+
+    private def write_filter_buffer(buf : Bytes, text : String) : Nil
+      buf.fill(0_u8)
+      n = Math.min(text.bytesize, buf.size - 1)
+      text.to_slice[0, n].copy_to(buf[0, n])
+    end
+
+    def test_filtered_urls : Array(String)
+      filtered_entries.map(&.[0].url)
+    end
+  end
+
+  describe "Picker filters" do
+    it "filters cards and clears back to the full list without misaligning facts" do
+      g1 = FilterFixtures.summary("ralsina", "Ana", "win", "loss", "p1")
+      g2 = FilterFixtures.summary("Ben", "ralsina", "win", "loss", "p2")
+      g3 = FilterFixtures.summary("ralsina", "Ana", "agreed", "agreed", "p3")
+      g4 = FilterFixtures.summary("Ana", "ralsina", "loss", "win", "p4")
+      picker = Picker.new("", "chesscom", PieceSet.open(PieceSet::BUNDLED), 10)
+      facts = [Facts.new(Position::START, 1, "f1", nil, nil), Facts.new(Position::START, 2, "f2", nil, nil),
+               Facts.new(Position::START, 3, "f3", nil, nil), Facts.new(Position::START, 4, "f4", nil, nil)]
+      picker.test_setup("ralsina", [g1, g2, g3, g4], facts)
+      picker.test_filtered_urls.should eq(["p1", "p2", "p3", "p4"])
+
+      picker.test_set_filters(opponent: "ana")
+      picker.test_filtered_urls.should eq(["p1", "p3", "p4"])
+      picker.test_set_filters(opponent: "ana", result_index: 3)
+      picker.test_filtered_urls.should eq(["p3"])
+      picker.test_set_filters(side_index: 2, result_index: 1)
+      picker.test_filtered_urls.should eq(["p4"])
+      picker.test_set_filters(side_index: 1, result_index: 1)
+      picker.test_filtered_urls.should eq(["p1"])
+
+      picker.test_set_filters(opponent: "nobody-here")
+      picker.test_filtered_urls.should be_empty
+      picker.clear_filters
+      picker.test_filtered_urls.should eq(["p1", "p2", "p3", "p4"])
+    end
+  end
 end

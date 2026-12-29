@@ -47,12 +47,87 @@ module Chessclub
 end
 
 module Chessclub
+  # A filter over the games list: opponent name, result (from the user's
+  # side), colour played, and opening or defence. Text matches ignore
+  # case; all set conditions must hold at once.
+  class GameFilter
+    getter opponent : String
+    getter opening : String
+    getter result : Symbol
+    getter side : Symbol
+
+    def initialize(@opponent : String = "", @opening : String = "",
+                   @result : Symbol = :all, @side : Symbol = :all)
+    end
+
+    def active? : Bool
+      !@opponent.strip.empty? || !@opening.strip.empty? || @result != :all || @side != :all
+    end
+
+    def matches?(game : Summary, opening_text : String?, user : String) : Bool
+      return false unless @side == :all || game.side_of(user) == @side
+      return false unless @result == :all || game.outcome_of(user) == @result
+
+      opponent_q = @opponent.strip
+      unless opponent_q.empty?
+        return false unless game.opponent_of(user).downcase.includes?(opponent_q.downcase)
+      end
+
+      opening_q = @opening.strip
+      unless opening_q.empty?
+        label = opening_text || header_opening(game.pgn)
+        return false unless label.try(&.downcase.includes?(opening_q.downcase))
+      end
+
+      true
+    end
+
+    # Filters (game, facts) pairs together so a card never shows another
+    # game's facts. Opening text falls back to the PGN Opening header
+    # while facts are still being computed.
+    def select(games : Array(Summary), facts : Array(Facts), user : String) : Array(Tuple(Summary, Facts))
+      pairs = [] of Tuple(Summary, Facts)
+      games.each_with_index do |game, index|
+        fact = facts[index]? || Facts::NONE
+        next unless matches?(game, fact.opening, user)
+
+        pairs << {game, fact}
+      end
+      pairs
+    end
+
+    private def header_opening(pgn : String) : String?
+      name : String? = nil
+      variation : String? = nil
+      pgn.each_line do |line|
+        stripped = line.strip
+        next if stripped.empty?
+        break unless stripped.starts_with?("[")
+
+        if match = stripped.match(/\A\[Opening\s+"([^"]*)"\]/)
+          name = match[1]
+        elsif match = stripped.match(/\A\[Variation\s+"([^"]*)"\]/)
+          variation = match[1]
+        end
+      end
+      return unless name
+      return if name.empty?
+
+      variation && !variation.empty? ? "#{name}, #{variation}" : name
+    end
+  end
+
   # The screen that opens a game: the player's latest games on one of
   # the chess sites, fetched while the user watches, with an import for
   # everything else.
   class Picker
     @games : Array(Summary)? = nil
     @failed : String? = nil
+    # Filter controls: two text buffers and two dropdown indices.
+    @opponent_filter_buf : Bytes
+    @opening_filter_buf : Bytes
+    @filter_result_index : Int32 = 0
+    @filter_side_index : Int32 = 0
     # The fetch runs in its own execution context; its answer waits here.
     @loaded : Array(Summary)? = nil
     @loaded_facts : Array(Facts) = [] of Facts
@@ -100,7 +175,10 @@ module Chessclub
     # Below this width, in the window's own points, the title and the
     # buttons cannot share a row: the title breaks into two lines and
     # the buttons crowd it.
-    NARROW_ACTIONS = 640
+    NARROW_ACTIONS  = 640
+    FILTER_BUF_SIZE = 256
+    RESULT_CHOICES  = [:all, :win, :loss, :draw]
+    SIDE_CHOICES    = [:all, :white, :black]
     # The settings gear in the header was clicked this frame.
     @settings_requested : Bool = false
     # The Trends button was clicked this frame.
@@ -113,6 +191,8 @@ module Chessclub
     def initialize(@user : String, @source : String = "chesscom", @pieces : PieceSet = PieceSet.open(PieceSet::BUNDLED),
                    @depth : Int32 = 10, engine_preference : String = "auto")
       @import_buffer = Bytes.new(16384)
+      @opponent_filter_buf = Bytes.new(FILTER_BUF_SIZE)
+      @opening_filter_buf = Bytes.new(FILTER_BUF_SIZE)
       @mark = PieceMark.new(pieces, Piece.from_fen('N'))
       @fingerprints = Puzzles.fingerprints_known(engine_preference)
       fetch unless @user.empty?
@@ -222,6 +302,7 @@ module Chessclub
       screen.separator
       screen.column(pad: 20, gap: 12) do
         draw_actions(screen)
+        draw_filters(screen) if @games.try(&.present?)
         draw_games(screen)
       end
       draw_import(screen)
@@ -363,39 +444,93 @@ module Chessclub
       elsif (games = @games) && games.empty?
         screen.text(Lang.t("No games in the last two months."))
       elsif games
-        # The cards fill the window: as many columns as fit, each as
-        # wide as the window divided between them, and the list as tall
-        # as what is left below the buttons.
-        viewport = screen.viewport_size
-        inner = viewport.x.to_i - 40
-        columns = ((inner + CARD_GAP) // (CARD_WIDTH + CARD_GAP)).clamp(1, 8)
-        card_w = (inner - (columns - 1) * CARD_GAP) // columns
-        # Where the list starts is what the row above it ended at, as the
-        # toolkit laid it out: the first frame guesses, and asks again.
-        above = screen.last_rect
-        top = above.h > 0 ? (above.y + above.h).to_i : FIRST_TOP
-        if top != @list_top
-          @list_top = top
-          screen.request_frames
+        entries = filtered_entries
+        if entries.empty?
+          screen.column(gap: 10, pad: 12) do
+            screen.text(Lang.t("No games match the filters."), size: 14,
+              color: screen.token_color(LibCui::Token::TextSecondary))
+            clear_filters if screen.button(Lang.t("Clear filters"), variant: LibCui::ButtonVariant::Primary)
+          end
+        else
+          draw_game_grid(screen, entries)
         end
-        height = (viewport.y.to_i - top - 16).clamp(160, 2000)
-        screen.scroll(id: "games", height: height) do
-          screen.column(gap: CARD_GAP) do
-            first_in_row = 0
-            games.each_slice(columns) do |slice|
-              screen.row(gap: CARD_GAP) do
-                slice.each_with_index do |game, column|
-                  index = first_in_row + column
-                  # One size per cell, whatever its text asks for: the
-                  # cards then line up in columns down the rows.
-                  # One width per cell, so the cards line up in columns;
-                  # their height is what they hold, so the gaps show.
-                  screen.fixed_box(LibCui::Dir::Column, card_w, 0) do
-                    draw_card(screen, game, @facts[index]? || Facts::NONE, card_w)
-                  end
+      end
+    end
+
+    # Filter bar above the cards: free-text opponent and opening searches
+    # plus result and colour dropdowns, and a way back to all games.
+    private def draw_filters(screen : Cui::Frame) : Nil
+      screen.row(gap: 12, align: 1) do
+        screen.search_input("picker-filter-opponent", @opponent_filter_buf, Lang.t("Opponent…"), grow: true)
+        screen.search_input("picker-filter-opening", @opening_filter_buf, Lang.t("Opening or defense…"), grow: true)
+        clear_filters if current_filter.active? && screen.button(Lang.t("Clear filters"))
+      end
+      screen.row(gap: 12, align: 1) do
+        screen.select("picker-filter-result",
+          [Lang.t("Any result"), Lang.t("Win"), Lang.t("Loss"), Lang.t("Draw")],
+          pointerof(@filter_result_index), width: 180)
+        screen.select("picker-filter-side",
+          [Lang.t("Both colours"), Lang.t("White"), Lang.t("Black")],
+          pointerof(@filter_side_index), width: 170)
+        if current_filter.active? && (games = @games)
+          screen.text(Lang.t("%{n} of %{m} games", n: filtered_entries.size, m: games.size), size: 12,
+            color: screen.token_color(LibCui::Token::TextMuted))
+        end
+      end
+    end
+
+    def clear_filters : Nil
+      @opponent_filter_buf.fill(0_u8)
+      @opening_filter_buf.fill(0_u8)
+      @filter_result_index = 0
+      @filter_side_index = 0
+    end
+
+    private def current_filter : GameFilter
+      GameFilter.new(
+        opponent: filter_buffer_text(@opponent_filter_buf),
+        opening: filter_buffer_text(@opening_filter_buf),
+        result: RESULT_CHOICES[@filter_result_index]? || :all,
+        side: SIDE_CHOICES[@filter_side_index]? || :all)
+    end
+
+    private def filtered_entries : Array(Tuple(Summary, Facts))
+      current_filter.select(@games || [] of Summary, @facts, @user)
+    end
+
+    private def filter_buffer_text(buf : Bytes) : String
+      length = buf.index(0_u8) || buf.size
+      String.new(buf[0, length])
+    end
+
+    private def draw_game_grid(screen : Cui::Frame, entries : Array(Tuple(Summary, Facts))) : Nil
+      # The cards fill the window: as many columns as fit, each as
+      # wide as the window divided between them, and the list as tall
+      # as what is left below the filters.
+      viewport = screen.viewport_size
+      inner = viewport.x.to_i - 40
+      columns = ((inner + CARD_GAP) // (CARD_WIDTH + CARD_GAP)).clamp(1, 8)
+      card_w = (inner - (columns - 1) * CARD_GAP) // columns
+      # Where the list starts is what the row above it ended at, as the
+      # toolkit laid it out: the first frame guesses, and asks again.
+      above = screen.last_rect
+      top = above.h > 0 ? (above.y + above.h).to_i : FIRST_TOP
+      if top != @list_top
+        @list_top = top
+        screen.request_frames
+      end
+      height = (viewport.y.to_i - top - 16).clamp(160, 2000)
+      screen.scroll(id: "games", height: height) do
+        screen.column(gap: CARD_GAP) do
+          entries.each_slice(columns) do |slice|
+            screen.row(gap: CARD_GAP) do
+              slice.each do |game, facts|
+                # One size per cell, whatever its text asks for: the
+                # cards then line up in columns down the rows.
+                screen.fixed_box(LibCui::Dir::Column, card_w, 0) do
+                  draw_card(screen, game, facts, card_w)
                 end
               end
-              first_in_row += slice.size
             end
           end
         end
