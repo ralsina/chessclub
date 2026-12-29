@@ -591,7 +591,7 @@ module Chessclub
                 user : String? = nil, what_if : String? = nil) : String
       player = player_side(game, user)
       String.build do |io|
-        io << "#{game.white} vs #{game.black}, result #{game.result.empty? ? "unfinished" : game.result}.\n"
+        io << "#{game.white_with_elo} vs #{game.black_with_elo}, result #{game.result.empty? ? "unfinished" : game.result}.\n"
         io << "How it ended: #{game.outcome}.\n" if game.outcome
         io << player_line(game, user) if user && !user.empty?
         # "The game started with the opening": the label belongs to the
@@ -678,7 +678,7 @@ module Chessclub
                       verdicts : Hash(Int32, Verdict), user : String? = nil) : String
       player = player_side(game, user)
       String.build do |io|
-        io << "#{game.white} vs #{game.black}, result #{game.result.empty? ? "unfinished" : game.result}.\n"
+        io << "#{game.white_with_elo} vs #{game.black_with_elo}, result #{game.result.empty? ? "unfinished" : game.result}.\n"
         io << player_line(game, user) if user && !user.empty?
         io << "Evaluations are from white's point of view.\n"
         io << "The moves, one line per ply, with what the engine saw:\n"
@@ -749,7 +749,7 @@ module Chessclub
     def self.summary(game : Game, judgements : Hash(Int32, Judgement), user : String? = nil) : String
       player = player_side(game, user)
       String.build do |io|
-        io << "#{game.white} vs #{game.black}, result #{game.result.empty? ? "unfinished" : game.result}.\n"
+        io << "#{game.white_with_elo} vs #{game.black_with_elo}, result #{game.result.empty? ? "unfinished" : game.result}.\n"
         io << player_line(game, user) if user && !user.empty?
         io << "Evaluations are from white's point of view.\n"
         if judgements.empty?

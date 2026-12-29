@@ -189,6 +189,24 @@ module Chessclub
       @headers["Black"]? || "Black"
     end
 
+    # Player ratings from the PGN headers (chess.com and lichess both write
+    # WhiteElo/BlackElo; absent or "?" gives nil).
+    def white_elo : Int32?
+      @headers["WhiteElo"]?.try(&.to_i?)
+    end
+
+    def black_elo : Int32?
+      @headers["BlackElo"]?.try(&.to_i?)
+    end
+
+    def white_with_elo : String
+      (elo = white_elo) ? "#{white} (#{elo})" : white
+    end
+
+    def black_with_elo : String
+      (elo = black_elo) ? "#{black} (#{elo})" : black
+    end
+
     def result : String
       @headers["Result"]? || "*"
     end

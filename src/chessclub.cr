@@ -1279,7 +1279,7 @@ module Chessclub
     # (the header badge says it), no outcome line.
     private def draw_game_column(screen : Cui::Frame) : Nil
       screen.fixed_box(LibCui::Dir::Column, @layout.game_w, gap: 8) do
-        screen.heading("#{@game.white} – #{@game.black}", 3)
+        screen.heading("#{@game.white_with_elo} – #{@game.black_with_elo}", 3)
         draw_facts(screen)
         draw_engine_line(screen) unless @layout.narrow
         screen.card(pad_x: 10, pad_y: 8) do

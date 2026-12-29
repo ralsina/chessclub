@@ -551,7 +551,7 @@ module Chessclub
           from_board = draw_end_board(screen, game, facts)
           screen.fixed_box(LibCui::Dir::Column, CARD_WIDTH - 20 - BOARD_SIZE - 10, gap: 5) do
             screen.fixed_box(LibCui::Dir::Row, text_w, gap: 0) do
-              screen.text(game.opponent_of(@user), nowrap: true, size: 14)
+              screen.text(game.opponent_with_elo(@user), nowrap: true, size: 14)
             end
             screen.row(gap: 6) do
               outcome = game.outcome_of(@user)

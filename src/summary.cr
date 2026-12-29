@@ -21,6 +21,25 @@ module Chessclub
       side_of(username) == :white ? black : white
     end
 
+    # Ratings read from the PGN headers, so imported PGNs carry them too
+    # without Summary needing extra fields from the site JSON.
+    def white_elo : Int32?
+      header_int("WhiteElo")
+    end
+
+    def black_elo : Int32?
+      header_int("BlackElo")
+    end
+
+    def opponent_elo(username : String) : Int32?
+      side_of(username) == :white ? black_elo : white_elo
+    end
+
+    def opponent_with_elo(username : String) : String
+      name = opponent_of(username)
+      (elo = opponent_elo(username)) ? "#{name} (#{elo})" : name
+    end
+
     # How the game ended for `username`: won, lost, or drawn.
     def outcome_of(username : String) : Symbol
       result = side_of(username) == :white ? white_result : black_result
@@ -28,6 +47,20 @@ module Chessclub
       return :draw if DRAWS.includes?(result)
 
       :loss
+    end
+
+    private def header_int(key : String) : Int32?
+      pattern = Regex.new("\\A\\[#{Regex.escape(key)}\\s+\"([^\"]*)\"\\]")
+      pgn.each_line do |line|
+        stripped = line.strip
+        next if stripped.empty?
+        break unless stripped.starts_with?("[")
+
+        if match = stripped.match(pattern)
+          return match[1].to_i?
+        end
+      end
+      nil
     end
 
     # When it was played, as "2026-12-01 21:14". Sources without a

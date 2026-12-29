@@ -169,4 +169,44 @@ module Chessclub
       picker.test_filtered_urls.should eq(["p1", "p2", "p3", "p4"])
     end
   end
+
+  describe "Elo ratings from PGN headers" do
+    pgn = %([Event "Live"]\n[White "Anna"]\n[Black "Erik"]\n[WhiteElo "1500"]\n[BlackElo "1492"]\n[Result "1-0"]\n\n1. e4 e5 1-0)
+
+    it "Game exposes numeric WhiteElo/BlackElo and labels with or without Elo" do
+      game = Game.load(pgn)
+      game.white_elo.should eq(1500)
+      game.black_elo.should eq(1492)
+      game.white_with_elo.should eq("Anna (1500)")
+      game.black_with_elo.should eq("Erik (1492)")
+      game.headers["Result"].should eq("1-0")
+
+      no_elo = Game.load(%([White "Anna"]\n[Black "Erik"]\n[WhiteElo "?"]\n\n1. d4 1-0))
+      no_elo.white_elo.should be_nil
+      no_elo.black_elo.should be_nil
+      no_elo.white_with_elo.should eq("Anna")
+      no_elo.black_with_elo.should eq("Erik")
+    end
+
+    it "Summary exposes opponent Elo from its PGN for cards" do
+      s = Summary.new("u", "Anna", "Erik", "win", "loss", "blitz", true, 0_i64, pgn)
+      s.white_elo.should eq(1500)
+      s.black_elo.should eq(1492)
+      s.opponent_elo("erik").should eq(1500)
+      s.opponent_with_elo("erik").should eq("Anna (1500)")
+      s.opponent_with_elo("anna").should eq("Erik (1492)")
+
+      bare = Summary.new("u", "Anna", "Erik", "win", "loss", "blitz", true, 0_i64, "1. e4 e5 1-0")
+      bare.opponent_elo("erik").should be_nil
+      bare.opponent_with_elo("erik").should eq("Anna")
+    end
+
+    it "coach summary, chat and comments contexts all state both players' ratings" do
+      game = Game.load(pgn)
+      expected = "Anna (1500) vs Erik (1492)"
+      CoachContext.summary(game, {} of Int32 => Judgement).should contain(expected)
+      CoachContext.of(game, {} of Int32 => Verdict, {} of Int32 => Judgement, 1).should contain(expected)
+      CoachContext.comments(game, {} of Int32 => Judgement, {} of Int32 => Verdict).should contain(expected)
+    end
+  end
 end
