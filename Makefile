@@ -6,6 +6,7 @@ build:
 	shards build
 
 test-c:
+	mkdir -p bin
 	sh ext/libchess/build.sh
 	$(CXX) -std=c++20 -O2 ext/libchess/test.cpp ext/libchess/libchess.a -o bin/test-c
 	bin/test-c
