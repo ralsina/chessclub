@@ -223,7 +223,11 @@ module Chessclub
       # Each task runs on an Isolated context's pooled thread, returned to
       # the pool when the task finishes — a dropped Coach leaks no threads.
       Fiber::ExecutionContext::Isolated.new("coach") do
-        keep(complete(history, question, context))
+        reply = complete(history, question, context)
+        if question == SUMMARY_QUESTION && reply.role == "assistant"
+          reply = ChatMessage.new(reply.role, CoachContext.clean_summary(reply.content))
+        end
+        keep(reply)
       rescue ex : Coach::Error
         keep(ChatMessage.new("error", ex.message || "the coach could not answer"))
       rescue ex : Exception
@@ -448,9 +452,10 @@ module Chessclub
     # the summary reads as the answer to the same seeded question, so
     # follow-ups carry it in their history like any other reply.
     def replay(answer : String, question : String = SUMMARY_QUESTION) : Nil
+      text = question == SUMMARY_QUESTION ? CoachContext.clean_summary(answer) : answer
       @turns << ChatMessage.new("user", question)
-      @turns << ChatMessage.new("assistant", answer)
-      @messages << ChatMessage.new("assistant", answer)
+      @turns << ChatMessage.new("assistant", text)
+      @messages << ChatMessage.new("assistant", text)
     end
 
     # Takes in an answer that has arrived, if any, keeping it in the
@@ -983,8 +988,59 @@ module Chessclub
           io << "#{label} #{cells.join(" ")}\n" unless cells.empty?
         end
         io << "How it ended: #{game.outcome}\n" if game.outcome
+        io << summary_grades_block(game, judgements, player)
+        io << key_moments_block(game, judgements, player)
         io << ownership_note(game, user)
       end
+    end
+
+    # Explicit grade lists for the summary: the compact symbol rows above
+    # are easy for a model to misread (Bb5 with ✓ called a blunder), so the
+    # blunders, mistakes and non-blunder inaccuracies are named in words.
+    private def self.summary_grades_block(game : Game, judgements : Hash(Int32, Judgement),
+                                          player : Side?) : String
+      return "" if judgements.empty?
+
+      String.build do |io|
+        io << "\nEngine grades by category (authoritative — the marks in the move list are shorthand):\n"
+        io << label_group_line(game, judgements, Label::Blunder, "Blunders", player) << "\n"
+        io << label_group_line(game, judgements, Label::Mistake, "Mistakes", player) << "\n"
+        io << label_group_line(game, judgements, Label::Inaccuracy, "Inaccuracies (not blunders)", player) << "\n"
+        io << label_group_line(game, judgements, Label::Miss, "Misses (not blunders)", player) << "\n"
+        io << "A move is a blunder ONLY if it appears on the Blunders line above. "
+        io << "Inaccuracies, good (✓), and best (★) moves are never blunders.\n"
+      end
+    end
+
+    private def self.label_group_line(game : Game, judgements : Hash(Int32, Judgement),
+                                      label : Label, title : String, player : Side?) : String
+      plys = judgements.values.select { |judgement| judgement.label == label }.map(&.ply).sort!
+      return "#{title}: none" if plys.empty?
+
+      white_first = game.white_moves_first?
+      entries = plys.compact_map do |ply|
+        san = game.moves[ply - 1]? || next
+        side = Review.mover_of(ply, white_first)
+        number = fullmove_number(game, ply)
+        prefix = side.white? ? "#{number}." : "#{number}..."
+        "#{prefix} #{san} (#{mark_for(side, player)})"
+      end
+      "#{title}: #{entries.join(", ")}"
+    end
+
+    # Drops a leading conversational preface ("I'd be happy to help…") when
+    # a real summary follows after a blank line; never eats a one-paragraph
+    # answer or a normal opening paragraph.
+    def self.clean_summary(text : String) : String
+      parts = text.split("\n\n", 2)
+      return text unless parts.size == 2
+
+      head = parts[0].strip
+      tail = parts[1].strip
+      return text if tail.empty?
+
+      preface_re = /\A(?:I'd be happy|I would be happy|Here is|Here's|Sure|Certainly|Okay,|Of course)/i
+      preface_re.matches?(head) ? tail : text
     end
 
     # How the engine graded the move on the board, for the context.

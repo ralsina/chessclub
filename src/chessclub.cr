@@ -183,7 +183,7 @@ module Chessclub
   end
   # The coach's opening question, asked behind the scenes once the game
   # has been judged.
-  SUMMARY_QUESTION = "Summarize this game for the player described in the context (or for the spectator, if the context says spectator): how it went, which moments — and whose moves, yours or your opponent's — decided it, and one concrete thing to practise next time — named as a habit, not a platitude. A few sentences. Never attribute an opponent's move to the player."
+  SUMMARY_QUESTION = "Summarize this game for the player described in the context (or for the spectator, if the context says spectator): how it went, which moments — and whose moves, yours or your opponent's — decided it, and one concrete thing to practise next time — named as a habit, not a platitude. A few sentences. Never attribute an opponent's move to the player. Never call a move a blunder unless it is on the Blunders line in the context, and do not start with a greeting or preamble — write the summary itself directly."
   # The depths the engine menu offers.
   DEPTHS = [8, 10, 12, 14, 16, 18, 20]
 
