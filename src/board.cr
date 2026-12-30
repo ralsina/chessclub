@@ -126,6 +126,7 @@ module Chessclub
     BLACK_OUTLINE = LibCui::Color.new(r: 235_u8, g: 229_u8, b: 215_u8, a: 255_u8)
     MARK          = LibCui::Color.new(r: 90_u8, g: 190_u8, b: 90_u8, a: 110_u8)
     CAPTURE       = LibCui::Color.new(r: 90_u8, g: 190_u8, b: 90_u8, a: 170_u8)
+    HINT_SQUARE   = LibCui::Color.new(r: 90_u8, g: 190_u8, b: 90_u8, a: 110_u8)
     NOTHING       = LibCui::Color.new(r: 0_u8, g: 0_u8, b: 0_u8, a: 0_u8)
 
     # The fonts that have the chess glyphs, most legible first.
@@ -325,6 +326,14 @@ module Chessclub
                             corners : LibCui::Corners, light : Bool) : Nil
       LibCui.draw_rect(ui, area, corners, light ? LIGHT : DARK)
 
+      if pointed = hint
+        if square == pointed[0]
+          LibCui.draw_rect(ui, area, corners, HINT_SQUARE)
+          ring = LibCui::Corners.new(tl: area.w * 0.12, tr: area.w * 0.12, br: area.w * 0.12, bl: area.w * 0.12)
+          LibCui.draw_rect_border(ui, area, ring, NOTHING, CAPTURE, area.w * 0.07)
+        end
+      end
+
       if square == selected
         LibCui.draw_rect(ui, area, corners, SELECT)
       elsif last = last_move
@@ -432,6 +441,8 @@ module Chessclub
     # one call. A chain of translucent squares looked like a staircase.
     private def draw_arrow(ui : Pointer(Void), board : Float32, left : Float32, top : Float32,
                            from : Square, to : Square) : Nil
+      return if from == to
+
       bucket = ((board / 16.0).ceil.to_i * 16).clamp(16, 1024)
       key = {from, to, bucket}
       cache = @arrow_cache || return
