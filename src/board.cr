@@ -153,6 +153,9 @@ module Chessclub
     # A move to point out, like the one the engine would have played: an
     # arrow from one square to the other.
     property hint : Tuple(Square, Square)? = nil
+    # Square ring/tint highlight (e.g. puzzle hint stage 1), independent
+    # of the hint arrow so review arrows don't light up origin squares.
+    property hint_square : Square? = nil
     # The hint arrows' textures, cached by move and board size and owned
     # by whoever keeps the board longer (the window): a board lives one
     # frame, and a texture uploaded per frame leaks until the driver
@@ -326,8 +329,8 @@ module Chessclub
                             corners : LibCui::Corners, light : Bool) : Nil
       LibCui.draw_rect(ui, area, corners, light ? LIGHT : DARK)
 
-      if pointed = hint
-        if square == pointed[0]
+      if hsq = hint_square
+        if square == hsq
           LibCui.draw_rect(ui, area, corners, HINT_SQUARE)
           ring = LibCui::Corners.new(tl: area.w * 0.12, tr: area.w * 0.12, br: area.w * 0.12, bl: area.w * 0.12)
           LibCui.draw_rect_border(ui, area, ring, NOTHING, CAPTURE, area.w * 0.07)

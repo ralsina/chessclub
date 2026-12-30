@@ -549,14 +549,18 @@ module Chessclub
       board.flipped = puzzle.try(&.side.black?) || false
       board.flight = @flight
       board.last_move = state.last_move.try { |move| {move.from, move.to} }
-      if hint_mark = hint_mark_for
-        board.hint = hint_mark
-      end
+      apply_hint(board)
       if from = @selected
         board.selected = from
         board.marks = position.legal_moves.select { |move| move.from == from }.map(&.to)
       end
       board.draw(screen, size)
+    end
+
+    private def apply_hint(board : Board) : Nil
+      mark = hint_mark_for || return
+      board.hint_square = mark[0]
+      board.hint = mark unless mark[0] == mark[1]
     end
 
     # Hint stage 1 marks the piece to move; stage 2 points at the square.

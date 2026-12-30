@@ -1724,12 +1724,17 @@ module Chessclub
             end
           end
         end
-      elsif better = @judgements[@game.ply]?.try &.better?
-        # The engine's move is marked on the board, until something is selected.
-        board.hint = {better.from, better.to}
+      elsif best_here = review_hint_move(state)
+        # The engine's best move for the position on the board right now —
+        # never an alternative evaluated before the last move was played.
+        board.hint = {best_here.from, best_here.to}
       end
       area = board.draw(screen, @layout.board)
       area
+    end
+
+    private def review_hint_move(state : BoardState) : Move?
+      @verdicts[state.ply]?.try(&.best)
     end
 
     # A click on the board: on a piece of the side to move, it selects it
