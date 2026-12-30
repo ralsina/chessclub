@@ -630,7 +630,11 @@ module Chessclub
       elsif picker.trends_requested?
         @trends = TrendsScreen.new(picker.games, @user, @pieces, @depth, @coach, @engine_preference)
       elsif picker.practice_requested?
-        @practice = PracticeScreen.new(@pieces, @depth, @engine_preference, @user.presence || "you", @coach)
+        practice = PracticeScreen.new(@pieces, @depth, @engine_preference, @user.presence || "you", @coach)
+        if typical = PracticeScreen.typical_user_elo(picker.games, @user)
+          practice.target_elo = typical
+        end
+        @practice = practice
       elsif picker.puzzles_requested?
         @puzzles = PuzzlesScreen.new(picker.games, @pieces, @depth, @engine_preference,
           @user.presence || "you", @coach)

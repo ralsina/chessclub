@@ -29,17 +29,17 @@ module Chessclub
   # installed. An explicit choice is honored: faile always works; a
   # stockfish that cannot be found raises, so the review can say so.
   class EngineBase
-    def self.build(preferred : String = "auto") : EngineBase
+    def self.build(preferred : String = "auto", multipv : Int32 = 3) : EngineBase
       case preferred.downcase
       when "faile"
-        FaileEngine.new
+        FaileEngine.new(multipv: multipv)
       when "stockfish"
-        Engine.new
+        Engine.new(multipv: multipv)
       else
         begin
-          Engine.new
+          Engine.new(multipv: multipv)
         rescue Engine::Error
-          FaileEngine.new
+          FaileEngine.new(multipv: multipv)
         end
       end
     end
@@ -351,7 +351,7 @@ module Chessclub
     @running : Atomic(Bool) = Atomic(Bool).new(false)
     @closed : Bool = false
 
-    def initialize
+    def initialize(@multipv : Int32 = 3)
       # Searches run on an Isolated context's pooled thread, which returns
       # to the pool when the search finishes (no persistent worker thread).
       @active = @position
@@ -1378,12 +1378,13 @@ module Chessclub
     end
 
     # The engine's answer: white-centric scores, mates counted in full
-    # moves, at most three lines — the best first.
+    # moves, at most @multipv lines (default 3) — the best first. Only
+    # opponent practice asks for wider MultiPV candidate pools.
     private def build_evaluation(results : Array(RootLine)) : Evaluation?
       return if results.empty?
 
       white_view = @position.side_to_move.white?
-      lines = results.first(3).map do |candidate|
+      lines = results.first(@multipv).map do |candidate|
         score = white_view ? candidate.score : -candidate.score
         Line.new(key_uci(candidate.move), candidate.pv.map { |key| key_uci(key) },
           score_as_score(score), @i_depth)

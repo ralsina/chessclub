@@ -1,9 +1,11 @@
 require "./cui"
 require "./board"
 require "./board_state"
+require "./opponent_policy"
 require "./game"
 require "./engine"
 require "./trends"
+require "./summary"
 require "./lang"
 require "./fonts"
 require "./llm"
@@ -29,10 +31,10 @@ module Chessclub
       end
     end
 
-    # How far under its best move, in pawns, the opponent may wander —
-    # an engine at a fixed depth answers a position the same way every
-    # time, which makes for a very short repertoire.
-    WANDER = {Difficulty::Easy => 1.5, Difficulty::Club => 0.5, Difficulty::Full => 0.15}
+    # Root candidates the opponent engine rates so lower-Elo policies have
+    # weaker moves available to choose; analysis still uses MultiPV 3.
+    CANDIDATE_LINES = 6
+    TARGET_ELO_MENU = [500, 800, 1100, 1400, 1700, 2000]
 
     # The engine's answer never lands faster than this, so its move
     # reads as a move and not as a flicker.
@@ -74,6 +76,8 @@ module Chessclub
     @game : Game
     @my_side : Side = Side::White
     @difficulty : Difficulty = Difficulty::Club
+    # Opponent target Elo (nil = full-strength best move at @depth).
+    @target_elo : Int32? = 1400
     @eval_visible : Bool = true
     # The checkbox edits this in place through a pointer.
     @eval_flag : Bool = true
@@ -244,7 +248,33 @@ module Chessclub
     end
 
     # The opponent's strength, for the games to come.
+    # Default target Elo for a new practice game from the player's own
+    # recent rated-game headers (median rounded to nearest 50, clamped
+    # 500..2000), or nil when no Elo headers are known.
+    def self.typical_user_elo(summaries : Array(Summary), user : String) : Int32?
+      elos = [] of Int32
+      summaries.each do |summary|
+        elo = summary.side_of(user) == :white ? summary.white_elo : summary.black_elo
+        elos << elo if elo && elo >= 100
+      end
+      return if elos.empty?
+
+      elos.sort!
+      median = elos[elos.size // 2]
+      ((median.to_f / 50.0).round.to_i * 50).clamp(500, 2000)
+    end
+
+    getter target_elo : Int32? = 1400
+
+    def target_elo=(@target_elo : Int32?) : Nil
+    end
+
     def difficulty=(@difficulty : Difficulty) : Nil
+      @target_elo = case @difficulty
+                    in .easy? then 800
+                    in .club? then 1400
+                    in .full? then nil
+                    end
     end
 
     # Take the given colour and start over.
@@ -356,10 +386,10 @@ module Chessclub
     # The engine's turns
 
     private def depth_for(engine : EngineBase) : Int32
-      wanted = case @difficulty
-               in .easy? then 2
-               in .club? then 8
-               in .full? then @depth
+      wanted = if elo = @target_elo
+                 OpponentPolicy.profile_for(elo).depth
+               else
+                 @depth
                end
       wanted.clamp(1, engine.max_depth)
     end
@@ -370,7 +400,7 @@ module Chessclub
       engine = @engine
       unless engine
         begin
-          engine = EngineBase.build(@engine_preference)
+          engine = EngineBase.build(@engine_preference, multipv: CANDIDATE_LINES)
         rescue ex : Engine::Error
           @over = ex.message
           return
@@ -494,22 +524,16 @@ module Chessclub
     # best. Only playable lines count; those within the strength's
     # wander of the best are candidates, the best of them the likeliest.
     private def choose_move(lines : Array(Line)) : Move?
-      side = opponent_side
-      playable = lines.select { |line| @game.position.from_uci(line.move) }
-      return playable.first?.try { |line| @game.position.from_uci(line.move) } if playable.size < 2
+      if elo = @target_elo
+        return OpponentPolicy.choose(@game.position, lines, OpponentPolicy.profile_for(elo), @random)
+      end
 
-      best = playable.max_of(&.score.for(side).pawns)
-      candidates = playable.select do |line|
-        best - line.score.for(side).pawns <= WANDER[@difficulty]
+      lines.each do |line|
+        if move = @game.position.from_uci(line.move)
+          return move
+        end
       end
-      candidates = [playable.first] if candidates.empty?
-      # First choice weighs 1, the next 1/2, then 1/3: better stays likelier.
-      roll = @random.rand * (1..candidates.size).sum { |rank| 1.0 / rank }
-      candidates.each_with_index do |line, index|
-        roll -= 1.0 / (index + 1)
-        return @game.position.from_uci(line.move) if roll <= 0
-      end
-      @game.position.from_uci(candidates.last.move)
+      nil
     end
 
     # ------------------------------------------------------------------
@@ -855,9 +879,13 @@ module Chessclub
     end
 
     private def pick_difficulty(screen : Cui::Frame) : Nil
-      screen.menu("#{@difficulty.label} ") do
-        Difficulty.values.each do |difficulty|
-          @difficulty = difficulty if screen.menu_item(difficulty.label, checked: difficulty == @difficulty)
+      title = (elo = @target_elo) ? "~#{elo} Elo " : "#{Lang.t("Full strength")} "
+      screen.menu(title) do
+        TARGET_ELO_MENU.each do |target|
+          self.target_elo = target if screen.menu_item("~#{target} Elo", checked: @target_elo == target)
+        end
+        if screen.menu_item(Lang.t("Full strength"), checked: @target_elo.nil?)
+          self.target_elo = nil
         end
       end
     end

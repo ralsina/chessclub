@@ -64,9 +64,17 @@ one window. The layout follows the window, from wide to tall-and-narrow:
   find the better move. Anything within half a pawn of the engine's
   choice solves it; a mark, then the coach, when you are stuck.
 - **Practice games** — the **Practice** button on the games list starts
-  a game against the engine: pick your colour and the strength (easy,
-  club, or full depth), move by clicking, undo a pair, resign, and
-  watch the strength bar if you want it. When the game ends, the same
+  a game against the engine: pick your colour and an opponent target
+  strength (`~500` to `~2000` Elo or **Full strength**; it defaults to
+  your own recent Elo from game headers when known, or `~1400`), move by
+  clicking, undo a pair, resign, and watch the strength bar if you want
+  it. Target-Elo opponents are chosen by an Elo-tuned policy over scored
+  root moves (depth, temperature and blunder rate calibrated offline
+  against Maia-3 `SelfElo` human-like anchors and Stockfish `UCI_Elo`
+  anchors with `tools/calibrate_elo.cr`, mapped to Maia's rating scale)
+  on the opponent engine only — game analysis and grades never use it.
+  Ratings are approximate target Elo on that calibration scale, not a
+  promise of chess.com or FIDE rating equivalence. When the game ends, the same
   coach review — with all its grading and comments — takes it from
   there. With a coach endpoint configured, the opponent talks: it has a
   remark after every move — yours and its own — and you can type to it
