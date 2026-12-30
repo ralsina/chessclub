@@ -22,7 +22,7 @@ module Cui
                    hidden : Bool = false, continuous : Bool = false,
                    theme : LibCui::ThemeMode = LibCui::ThemeMode::Light,
                    accent : LibCui::Accent = LibCui::Accent::Neutral,
-                   renderer : LibCui::Renderer = LibCui::Renderer::Auto)
+                   renderer : LibCui::Renderer? = nil)
       @title = title
       desc = LibCui::AppDesc.new
       desc.title = @title
@@ -34,10 +34,21 @@ module Cui
       desc.continuous = continuous ? 1_u8 : 0_u8
       desc.theme = theme.value
       desc.accent = accent.value
-      desc.renderer = renderer.value
+      desc.renderer = (renderer || self.class.default_renderer).value
       @handle = LibCui.app_create(pointerof(desc))
       raise Error.new("cui_app_create failed (see stderr for details)") if @handle.null?
       @screen = Frame.new(LibCui.app_ui(@handle))
+    end
+
+    # Default to software: on Linux X11 (including XWayland) CUI's GLX path
+    # presents old-size builds on resize and swaps full frames every frame,
+    # which visibly glitches. CUI_RENDERER=opengl / auto / gpu opts back into
+    # CUI's own selection. CUI_RENDERER=software also forces software.
+    def self.default_renderer : LibCui::Renderer
+      case ENV["CUI_RENDERER"]?
+      when nil, "", "software" then LibCui::Renderer::Software
+      else                          LibCui::Renderer::Auto
+      end
     end
 
     getter handle : Pointer(Void)

@@ -185,7 +185,7 @@ module Chessclub
       drive_attempt(screen)
       # Nothing found yet: keep looking, and keep the frames coming that
       # would do the looking.
-      screen.request_frames if @puzzles.empty?
+      screen.request_wakeup(0.25_f32) if @puzzles.empty?
       recheck
       # A hint's mark and the coach's answer both need frames the idle
       # screen would never ask for.

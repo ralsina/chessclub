@@ -563,7 +563,7 @@ module Chessclub
       # Branch-independent: keep frames coming while the warmer has work,
       # or the frame that leaves a review for the list (which runs the
       # review branch) would be the last one ever.
-      screen.request_frames if @preheat.try(&.running?)
+      screen.request_wakeup(0.1_f32) if @preheat.try(&.running?)
       settle_after_resize(screen)
       # And keep waking: a window dragged to a new size while nothing
       # animates would otherwise go on showing the layout of the old one
@@ -588,8 +588,7 @@ module Chessclub
       # A few frames of the ordinary loop, with a timer to be sure they
       # come: a compositor that delivers its last size change quietly
       # would otherwise leave the old size's layout on screen.
-      screen.request_frames
-      screen.request_wakeup(0.25_f32)
+      screen.request_wakeup(0.05_f32)
     end
 
     # The practice game's share of the frame: leaving it, or handing the
@@ -704,7 +703,7 @@ module Chessclub
       batch.poll
       # The idle list asks for no frames of its own: keep the pump
       # running while the warmer has work.
-      screen.request_frames if batch.running?
+      screen.request_wakeup(0.1_f32) if batch.running?
       if batch.done?
         batch.cancel
         @preheat = nil

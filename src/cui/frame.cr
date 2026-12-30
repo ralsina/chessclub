@@ -432,8 +432,11 @@ module Cui
       end
     end
 
+    # Targets a scroll position; CUI's cui_scroll_to only sets the tween
+    # target, so also flag a redraw for frames to run while it settles.
     def scroll_to(scroll_id : String, y : Number) : Nil
       LibCui.scroll_to(@ui, scroll_id, y.to_f32)
+      LibCui.request_redraw(@ui)
     end
 
     # How far the scroll area is scrolled down, in content points.
@@ -486,11 +489,8 @@ module Cui
     # Asks for the next frame to come at once, for as long as this is
     # called on each frame. CUI otherwise draws only when something happens:
     # an input, or one of its own animations moving.
-    @frame_requests : Float32 = 0.0_f32
-
     def request_frames : Nil
-      @frame_requests = @frame_requests > 0.5_f32 ? 0.25_f32 : 0.75_f32
-      LibCui.animate_spring(@ui, LibCui.make_id(@ui, "cui.frame.requests"), @frame_requests, 0.02_f32, 0.0_f32)
+      LibCui.request_redraw(@ui)
     end
 
     # Asks for a frame within `seconds` even with no input, for things

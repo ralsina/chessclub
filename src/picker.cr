@@ -310,7 +310,6 @@ module Chessclub
       # loop back for the finished games even if a resize in the middle
       # of the loading cost it the animation.
       if loading? || !@sync_job.nil?
-        screen.request_frames
         screen.request_wakeup(0.1_f32)
       end
 
@@ -508,8 +507,7 @@ module Chessclub
       job = @sync_job || return
       st = job.status
       if st.running
-        screen.request_frames
-        screen.request_wakeup(0.2_f32)
+        screen.request_wakeup(0.1_f32)
         return
       end
 
@@ -612,10 +610,7 @@ module Chessclub
       # toolkit laid it out: the first frame guesses, and asks again.
       above = screen.last_rect
       top = above.h > 0 ? (above.y + above.h).to_i : FIRST_TOP
-      if top != @list_top
-        @list_top = top
-        screen.request_frames
-      end
+      @list_top = top
       height = (viewport.y.to_i - top - 16).clamp(160, 2000)
       screen.scroll(id: "games", height: height) do
         screen.column(gap: CARD_GAP) do

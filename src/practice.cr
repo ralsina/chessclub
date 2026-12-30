@@ -546,7 +546,6 @@ module Chessclub
     # One pump of the engine's turn: the frame calls it while the
     # engine thinks; the spec drives it without a screen.
     private def drive_engine(screen : Cui::Frame) : Nil
-      screen.request_frames
       take_engine_turn
       drive_bar
     end
@@ -916,7 +915,7 @@ module Chessclub
     end
 
     private def poll_scenario_eval(screen : Cui::Frame) : Nil
-      screen.request_frames if @coach_engine || !@eval_queue.empty? || @coach.try(&.note_busy?)
+      screen.request_wakeup(0.1_f32) if @coach_engine || !@eval_queue.empty? || @coach.try(&.note_busy?)
       poll_scenario_coach
     end
 
