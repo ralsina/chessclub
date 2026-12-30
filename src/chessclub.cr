@@ -1446,6 +1446,7 @@ module Chessclub
     # only when it covers every move of the game: a partial or collided
     # batch would otherwise shadow the game's real comments forever.
     private def take_into_cache(comments : Hash(Int32, String)) : Nil
+      return if @coach.try(&.answered_by_fallback?)
       return unless @game.moves.present? && Coach.full_coverage?(comments, @game.moves)
 
       key = @cache_key || return

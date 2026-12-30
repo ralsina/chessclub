@@ -116,6 +116,13 @@ module Chessclub
     # The endpoint this coach asks, for cache keys and the like.
     getter config : Config
 
+    # True once a reply came from a model other than config.model (for
+    # example a relay's fallback model). Answers from another model are
+    # not written to AnalysisCache under this model's key.
+    def answered_by_fallback? : Bool
+      @fallback_served.get
+    end
+
     # How the trends coach reads a batch of games: from the digest only.
     TRENDS_SYSTEM = <<-TEXT
       You are a chess coach looking at a club player's recent games together.
@@ -148,6 +155,7 @@ module Chessclub
       @arrived = [] of ChatMessage
       @lock = Mutex.new
       @thinking = false
+      @fallback_served = Atomic(Bool).new(false)
       @context = context
     end
 
@@ -397,6 +405,7 @@ module Chessclub
       end
 
       parsed = JSON.parse(response.body)
+      record_served_model(response, parsed)
       content = parsed.dig?("choices", 0, "message", "content")
       raise Error.new("the endpoint answered without content") unless content
       if strict_finish && parsed.dig?("choices", 0, "finish_reason").try(&.as_s?) == "length"
@@ -410,6 +419,14 @@ module Chessclub
       raise ex
     rescue ex : JSON::ParseException
       raise Error.new("the endpoint did not answer in JSON: #{ex.message}")
+    end
+
+    # Remembers when an answer came from a fallback model rather than
+    # config.model: the X-Served-Model header from the relay wins, else
+    # the body's own "model" field.
+    private def record_served_model(response : HTTP::Client::Response, body : JSON::Any) : Nil
+      served = response.headers["X-Served-Model"]? || body["model"]?.try(&.as_s?)
+      @fallback_served.set(true) if served && served != @config.model
     end
 
     # Chatjimmy.ai's free, unofficial browser chat: the same port the

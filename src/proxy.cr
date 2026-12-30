@@ -142,6 +142,7 @@ module Chessclub
         if retry_after = response.headers["Retry-After"]?
           context.response.headers["Retry-After"] = retry_after
         end
+        context.response.headers["X-Served-Model"] = used_model
         context.response.print(response.body)
       rescue ex : Exception
         send_json(context, 502, {"error" => {"message" => "upstream request failed: #{ex.message}"}})
