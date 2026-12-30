@@ -35,6 +35,8 @@ module Chessclub
     # PracticeScreen::OPPONENT_SYSTEM in proxy specs.
     COMMENTS_MARKER      = "Write one short coaching comment for every move"
     PRACTICE_MARKER      = "You are the opponent in a friendly game"
+    NOTE_MARKER          = "You are a chess coach watching a player practise"
+    SCENARIO_QA_MARKER   = "You are a chess coach helping a player through a practice position"
     COMMENTS_HOUSE_RULES = <<-RULES
       Output a plain-text list only: no markdown, bullets, intro or closing lines. One short sentence per move line. Copy each input line's exact "ply|" prefix and keep the input's order. A line tagged (you) is the player's own move (write "you" or "your"); a line tagged (opponent) is the opponent's move (write "your opponent" or "their", never "you"); if tagged (W) or (B) use White or Black and never "you".
       RULES
@@ -177,10 +179,17 @@ module Chessclub
 
       private def house_rules_for(payload : Hash) : String?
         text = payload["messages"]?.try(&.to_s) || ""
-        return if text.includes?(PRACTICE_MARKER)
+        return if text.includes?(PRACTICE_MARKER) || practice_coach_prompt?(text)
         return COMMENTS_HOUSE_RULES if text.includes?(COMMENTS_MARKER)
 
         HOUSE_RULES
+      end
+
+      # Note and play-through Q&A prompts carry their own length and
+      # grounding rules, which must not be overwritten by review rules
+      # about "moments and grades listed".
+      private def practice_coach_prompt?(text : String) : Bool
+        text.includes?(NOTE_MARKER) || text.includes?(SCENARIO_QA_MARKER)
       end
 
       # The request's JSON object; nil once its complaint is answered.

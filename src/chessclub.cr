@@ -596,8 +596,7 @@ module Chessclub
     # finished game to the ordinary review.
     private def drive_practice(screen : Cui::Frame, practice : PracticeScreen) : Nil
       if practice.frame(screen) == :back
-        practice.close
-        @practice = nil
+        practice_exited(practice)
       elsif pgn = practice.take_review_pgn
         # Hand the finished game to the review without two engines on it.
         practice.release_engine
@@ -606,10 +605,24 @@ module Chessclub
         @review = Window.new(Game.load(pgn), @pieces, @depth, @coach, backable: true,
           user: @user.presence || "you", engine: @engine_preference)
       end
+      # Keep the puzzles underneath informed while a play-through runs.
+      if practice.scenario? && (summary = practice.scenario_summary)
+        @puzzles.try(&.note_play_through_summary(summary))
+      end
+    end
+
+    # Leaving a practice screen: back to whatever sits underneath — the
+    # puzzles list when it launched a play-through, else the games list.
+    private def practice_exited(practice : PracticeScreen) : Nil
+      summary = practice.scenario_summary
+      was_scenario = practice.scenario?
+      practice.close
+      @practice = nil if @practice.same?(practice)
+      @puzzles.try(&.note_play_through_summary(summary)) if was_scenario
     end
 
     # The puzzles' share of the frame: leaving, or handing a puzzle's
-    # game to the ordinary review.
+    # game to the ordinary review or play-through practice.
     private def drive_puzzles(screen : Cui::Frame, puzzles : PuzzlesScreen) : Nil
       if puzzles.frame(screen) == :back
         puzzles.close
@@ -617,7 +630,22 @@ module Chessclub
       elsif game = puzzles.take_review_game
         @review = Window.new(game, @pieces, @depth, @coach, backable: true, user: @user,
           engine: @engine_preference)
+      else
+        launch_requested_scenario
       end
+    end
+
+    # Launch a scenario requested by PuzzlesScreen on top of it (Practice
+    # precedes Puzzles in frame's priority order), keeping the puzzles
+    # screen alive and its index/solved state intact underneath.
+    private def launch_requested_scenario : Bool
+      puzzles = @puzzles || return false
+      scenario = puzzles.take_scenario_request || return false
+
+      @practice.try(&.close)
+      @practice = PracticeScreen.new(@pieces, @depth, @engine_preference, @user.presence || "you", @coach,
+        scenario: scenario)
+      true
     end
 
     # The games list's share of the frame: a picked game, the trends, the

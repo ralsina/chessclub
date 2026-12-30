@@ -30,6 +30,24 @@ TABLE = {
     "r1bqkb1r/pppp1Qpp/2n2n2/4p3/2B1P3/8/PPPP1PPP/RNB1K1NR": CHECKMATE,
     # A mate in two for white, to see mates rated.
     "7k/8/5K2/8/8/8/8/6Q1": [line(["g1g7"] + ["h8h7", "f6f7"], ("mate", 2))],
+    # Scenario play-through positions after 1. e4 e5 2. Nf3 Nc6:
+    # 3. d4 keeps the position (+0.38 after it), 3. Na3 gives up a lot (-1.90).
+    "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R": [
+        line(["d2d4"], 40),
+        line(["f1c4"], 30),
+    ],
+    "r1bqkbnr/pppp1ppp/2n5/4p3/3PP3/5N2/PPP2PPP/RNBQKB1R": [
+        line(["e5d4"], 38),
+        line(["d7d6"], 50),
+    ],
+    "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/N4N2/PPPP1PPP/R1BQKB1R": [
+        line(["f8b4"], -190),
+        line(["g8f6"], -180),
+    ],
+    "r1bqkbnr/pppp1ppp/2n5/8/3pP3/5N2/PPP2PPP/RNBQKB1R": [
+        line(["d1d4"], 30),
+        line(["b1c3"], 20),
+    ],
 }
 
 
