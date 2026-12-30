@@ -29,10 +29,12 @@ module Chessclub
     # tags too, and comments keep line numbers/monotonic SAN positions
     # rather than jumping to the first matching SAN — old cached
     # summaries/comments with wrong-side attributions must not replay.
+    # 14: explicit no-capture / not-played facts, chunked long games, and
+    #     capture-fact validation; v13 hallucinated captures are stale.
     # 13: comment parser no longer re-files in-range line numbers to a
     # mentioned SAN's ply and strips echoed (you)/(opponent)/(W)/(B) tags
     # that leaked into v12 cached balloons.
-    VERSION = 13
+    VERSION = 14
 
     record Cached, summary : String, comments : Hash(Int32, String)
 

@@ -1549,7 +1549,7 @@ module Chessclub
       # moves worth regretting, the line the engine wanted instead.
       verdicts = @verdicts
       coach.request_comments(CoachContext.comments(@game, @judgements, verdicts,
-        @user.empty? ? nil : @user), @game.moves)
+        @user.empty? ? nil : @user), @game.moves, game: @game)
     end
 
     # The single position snapshot for this frame, shared by every view.

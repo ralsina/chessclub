@@ -88,7 +88,11 @@ module Chessclub
       no bullets, no introduction or closing remarks. Ground each note in
       the evaluation, grade and preferred line given on that input line;
       do not invent evaluations or moves. Use the requested
-      "ply| SAN — comment" shape on every line.
+      "ply| SAN — comment" shape on every line. Facts on each input line
+      describe ONLY the move actually played: a line marked no capture
+      captures no piece, and anything marked (not played) is the engine's
+      suggestion, never a move that happened — never describe an
+      alternative's capture or effect as what the played move did.
       TEXT
 
     # The opening question for the pre-cooked comments: answered outside
@@ -96,6 +100,10 @@ module Chessclub
     # each input line's leading "ply|" number (rather than count plies
     # itself) keeps numbering from drifting into full-move counts.
     COMMENTS_QUESTION = "Write one short coaching comment for every move of this game — every input line gets exactly one answer line. Copy the exact \"ply|\" prefix from the start of its input line (an input line beginning \"12|\" gets an answer line beginning \"12|\"); do NOT renumber by full moves and do not skip or merge lines. After the pipe write that line's move in SAN, then \" — \", then at most one short plain-text sentence following the ownership and voice rules in the system prompt. Format example only (the numbers are illustrative): \n12| Nf6 — your knight guards d5.\n13| O-O — your opponent brings their king to safety."
+
+    # Plies per comments request once a game is long: asking for 60+ lines
+    # in one shot drifts into formulaic, cross-contaminated notes.
+    COMMENT_CHUNK_PLIES = 16
 
     @context : -> String
     # Every turn, including the coach's own opening ones, as the endpoint
@@ -114,7 +122,10 @@ module Chessclub
     # The pre-cooked comments, while they are being asked for and once
     # they have arrived.
     @comments_requested : Bool = false
-    @comments_done : Hash(Int32, String)? = nil
+    @comments_progress : Hash(Int32, String) = {} of Int32 => String
+    @comments_dirty : Bool = false
+    @comments_finished : Bool = false
+    @comments_partial_ok : Bool = false
     # The coach's own execution context. Its fiber keeps running while the
     # window waits in CUI's event loop, which is where the endpoint is
     # asked. One worker: the coach never asks twice at once.
@@ -228,33 +239,96 @@ module Chessclub
     # context. `moves` is the game's SAN list and is used only to parse
     # and validate coverage — never appended again to the prompt, since
     # `CoachContext.comments` already carries the tagged per-ply lines.
-    # Retried (merging non-empty lines across attempts) until every ply
-    # has a line. Runs on its own thread with `remember: false` so it
-    # never touches the conversation's turns.
+    # Asked for in chunks of COMMENT_CHUNK_PLIES plies for longer games,
+    # merging valid lines as they arrive; a comment that invents a capture
+    # (or names the wrong captured piece) for the played move is treated as
+    # missing and retried rather than shown or cached.
     def request_comments(context : String, moves : Array(String)? = nil,
-                         retry_wait : Time::Span = 3.seconds) : Nil
+                         retry_wait : Time::Span = 3.seconds, game : Game? = nil) : Nil
       return if @comments_requested
 
       @comments_requested = true
       Fiber::ExecutionContext::Isolated.new("coach") do
-        best = {} of Int32 => String
-        3.times do |attempt|
-          begin
-            reply = complete(Array(ChatMessage).new, COMMENTS_QUESTION, context,
-              remember: false, system: COMMENTS_SYSTEM, max_tokens: 4096, strict_finish: true)
-            candidate = Coach.parse_comments(reply.content, moves)
-            candidate.each do |ply, text|
-              best[ply] = text unless text.empty? || best.has_key?(ply)
-            end
-            break if Coach.full_coverage?(best, moves)
-
-            warn_comments(attempt, "the answer was incomplete or had no usable comment lines")
-          rescue ex : Exception
-            warn_comments(attempt, ex.message || "the request failed")
+        if moves && moves.size > COMMENT_CHUNK_PLIES
+          @lock.synchronize { @comments_partial_ok = true }
+          (1..moves.size).to_a.each_slice(COMMENT_CHUNK_PLIES).to_a.each do |chunk|
+            request_comment_batch(context, moves, chunk, game, retry_wait, partial: true)
           end
-          sleep retry_wait * (attempt + 1) unless attempt == 2
+          @lock.synchronize do
+            @comments_finished = true
+            @comments_dirty = true
+          end
+        else
+          request_comment_batch(context, moves, nil, game, retry_wait, partial: false)
+          @lock.synchronize { @comments_finished = true; @comments_dirty = true }
         end
-        @lock.synchronize { @comments_done = best }
+      end
+    end
+
+    private def request_comment_batch(context : String, moves : Array(String)?,
+                                      chunk : Array(Int32)?, game : Game?,
+                                      retry_wait : Time::Span, partial : Bool) : Nil
+      best = partial ? {} of Int32 => String : @comments_progress
+      3.times do |attempt|
+        break if comment_batch_step(context, moves, chunk, game, best, partial)
+
+        warn_comments(attempt, "the answer was incomplete or had no usable comment lines")
+        sleep retry_wait * (attempt + 1) unless attempt == 2
+      end
+      unless partial
+        @lock.synchronize do
+          @comments_progress = best
+          @comments_dirty = true
+        end
+      end
+    end
+
+    # One request for whatever plies of the batch are still missing;
+    # returns true when the batch needs no more attempts.
+    private def comment_batch_step(context : String, moves : Array(String)?,
+                                   chunk : Array(Int32)?, game : Game?,
+                                   best : Hash(Int32, String), partial : Bool) : Bool
+      target_plies = missing_batch_plies(chunk, best, partial)
+      return true if target_plies.try(&.empty?)
+
+      batch_context = target_plies ? CoachContext.select_comment_lines(context, target_plies.to_set) : context
+      reply = complete(Array(ChatMessage).new, COMMENTS_QUESTION, batch_context,
+        remember: false, system: COMMENTS_SYSTEM, max_tokens: 4096, strict_finish: true)
+      candidate = Coach.parse_comments(reply.content, moves)
+      store_comment_candidate(candidate, target_plies, game, partial ? @comments_progress : best)
+      if target_plies
+        target_plies.all? { |ply| partial ? stored_comment?(ply) : best.has_key?(ply) }
+      else
+        Coach.full_coverage?(best, moves)
+      end
+    rescue
+      false
+    end
+
+    private def missing_batch_plies(chunk : Array(Int32)?, best : Hash(Int32, String),
+                                    partial : Bool) : Array(Int32)?
+      return unless chunk
+
+      chunk.reject { |ply| partial ? stored_comment?(ply) : best.has_key?(ply) }
+    end
+
+    private def stored_comment?(ply : Int32) : Bool
+      @lock.synchronize { @comments_progress.has_key?(ply) }
+    end
+
+    private def store_comment_candidate(candidate : Hash(Int32, String), target_plies : Array(Int32)?,
+                                        game : Game?, dest : Hash(Int32, String)) : Nil
+      added = 0
+      @lock.synchronize do
+        candidate.each do |ply, text|
+          next if text.empty? || dest.has_key?(ply)
+          next if target_plies && !target_plies.includes?(ply)
+          next if game && !CoachContext.comment_capture_consistent?(text, game.move_at(ply))
+
+          dest[ply] = text
+          added += 1
+        end
+        @comments_dirty = true if added > 0 && dest.same?(@comments_progress)
       end
     end
 
@@ -277,9 +351,10 @@ module Chessclub
     # was asked and answered with nothing usable.
     def poll_comments : Hash(Int32, String)?
       @lock.synchronize do
-        done = @comments_done
-        @comments_done = nil
-        done
+        return unless @comments_dirty && (@comments_partial_ok || @comments_finished)
+
+        @comments_dirty = false
+        @comments_progress.dup
       end
     end
 
@@ -769,6 +844,41 @@ module Chessclub
       end
     end
 
+    # True unless the note asserts a capture on the played move that
+    # contradicts what was actually taken (or a different piece taken).
+    # Sentences that plainly discuss alternatives, threats or negations
+    # are left alone to avoid rejecting valid engine-line remarks.
+    def self.comment_capture_consistent?(comment : String, move : Move?) : Bool
+      return true unless move
+
+      expected = move.captured
+      claim_re = /(?:take|takes|taking|capture|captures|capturing)\s+(?:back\s+)?(?:a|an|the|their|your)?\s*(?:own\s+)?(pawns?|knights?|bishops?|rooks?|queens?)\b/i
+      hedge_re = /\b(better|prefer\w*|engine|instead|should|would|could|might|threat\w*|not|never|miss(?:ed)?|rather|alternative|allow\w*|if)\b/i
+
+      comment.split(/[.;\n]/).each do |sentence|
+        next if sentence.strip.empty? || hedge_re.matches?(sentence)
+
+        sentence.scan(claim_re) do |match|
+          word = match[1].sub(/s\z/, "").capitalize
+          claimed = Kind.parse?(word)
+          next unless claimed
+
+          return false unless claimed == expected
+        end
+      end
+      true
+    end
+
+    # Keeps only the numbered input lines whose ply is in `plies`, leaving
+    # header and ownership lines intact for a chunked request.
+    def self.select_comment_lines(context : String, plies : Set(Int32)) : String
+      kept = context.lines.select do |line|
+        match = line.match(/^\s*(\d+)\s*\|/)
+        match ? plies.includes?(match[1].to_i) : true
+      end
+      kept.join("\n")
+    end
+
     # What the coach is told when it is asked to comment on every move:
     # one line per ply with the facts that need no chess reasoning — who
     # moved, what was taken, checks, the evaluation after, the engine's
@@ -809,6 +919,7 @@ module Chessclub
         io << "#{ply}| #{san} (#{mark_for(mover, player)}"
         io << ", takes a #{move.captured.to_s.downcase}" if move.captured
         io << ")"
+        io << ", no capture" unless move.captured
 
         before_fen = position.fen
         position.play(move)
@@ -835,7 +946,7 @@ module Chessclub
       return "" unless before
 
       String.build do |io|
-        io << ", the engine preferred #{judgement.best_san}"
+        io << ", the engine preferred (not played) #{judgement.best_san}"
         if line = before.alternatives.first?
           io << " (#{line.score})"
           continuation = continuation_of(Position.new(before_fen), line)
