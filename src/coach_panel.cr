@@ -94,17 +94,33 @@ module Chessclub
 
     # The coach's column, `width` by `height` points. On a narrow window
     # (`narrow`) the line under the input goes: there is no room for it.
-    def draw(screen : Cui::Frame, width : Int32, height : Number, narrow : Bool) : Nil
-      # A long comment used to grow the balloon until the input fell off
-      # the window. The balloon's height is measured (one frame behind,
-      # which settles instantly), the messages get what is left of the
-      # column, and a balloon past the cap scrolls inside itself.
-      @width = width
-      balloon_h = @balloon_h
-      capped = balloon_h > BALLOON_CAP
-      messages_h = (height.to_f32 - (balloon_h - 66.0)).clamp(90.0, height.to_f32)
+    # Chat scroll height and total content estimate that keep balloon
+    # card, chat card, input row(s) and column gaps inside `total_h`, so
+    # the panel's own height never fluctuates with balloon text length.
+    def self.panel_budget(total_h : Number, balloon_inner : Number, narrow : Bool) : {chat_h: Float32, total_needed: Float32}
+      total = total_h.to_f32
+      capped_inner = balloon_inner.to_f32.clamp(0.0_f32, BALLOON_CAP.to_f32)
+      balloon_card = {capped_inner, 56.0_f32}.max + 18.0_f32         # max with face height; pad_y 9 top/bottom
+      input_block = narrow ? 38.0_f32 : 62.0_f32                     # input row (+ note row when !narrow)
+      gaps = narrow ? 20.0_f32 : 30.0_f32                            # 2 or 3 column gaps of 10
+      fixed = balloon_card + input_block + gaps + 24.0_f32 + 6.0_f32 # + chat card pad + safety
+      chat_h = (total - fixed).clamp(60.0_f32, total)
+      total_needed = balloon_card + (chat_h + 24.0_f32) + input_block + gaps
+      {chat_h: chat_h, total_needed: total_needed}
+    end
 
-      screen.fixed_box(LibCui::Dir::Column, width, gap: 10) do
+    def draw(screen : Cui::Frame, width : Int32, height : Number, narrow : Bool) : Nil
+      # The balloon's inner height is measured (one frame behind, which
+      # settles instantly), the chat gets what is left of a FIXED total
+      # height budget, and a balloon past the cap scrolls inside itself.
+      # Because outer height is fixed, balloon changes never move other
+      # columns in a surrounding row.
+      @width = width
+      capped = @balloon_h > BALLOON_CAP
+      budget = self.class.panel_budget(height, @balloon_h, narrow)
+      messages_h = budget[:chat_h]
+
+      screen.fixed_box(LibCui::Dir::Column, width, gap: 10, height: height.to_f32) do
         screen.row(gap: 10, align: 1) do
           @face.draw(screen)
           screen.fixed_box(LibCui::Dir::Column, width - 78, gap: 0) do
@@ -136,7 +152,7 @@ module Chessclub
               if messages && !messages.empty?
                 draw_messages(screen, messages)
               else
-                draw_placeholder(screen, width, height)
+                draw_placeholder(screen, width, messages_h)
               end
             end
           end

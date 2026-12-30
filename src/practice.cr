@@ -12,6 +12,7 @@ require "./llm"
 require "./coach_panel"
 require "./scoresheet"
 require "./play_through"
+require "./practice_layout"
 
 module Chessclub
   # The practice game: the player against the engine, on the same board
@@ -1121,38 +1122,26 @@ module Chessclub
     # The board and the moves share a row; the opponent's column goes
     # beside them on a wide window and under them otherwise.
     private def draw_layout(screen : Cui::Frame, viewport : LibCui::Vec2) : Nil
-      # The board and the moves, on the board's own measure when there is
-      # no one talking beside them.
-      board = (viewport.y - 274).clamp(280, 640).to_i
-      moves_h = MOVES_HEIGHT
-      coach_h = 0
-      wide = @coach_config && viewport.x >= WIDE_WINDOW
-      if @coach_config
-        available = (viewport.y - 102).to_i
-        unless wide
-          coach_h = {250, (available * 0.48).to_i}.max
-          available -= coach_h + 16
-        end
-        board = (available - 58).clamp(280, 640).to_i
-        moves_h = (available - 24 - 110).clamp(120, MOVES_HEIGHT).to_i
-      end
-
-      moves_h = (moves_h - 110).clamp(90, MOVES_HEIGHT) if @scenario
+      has_coach = !@coach_config.nil?
+      layout = PracticeLayout.of(viewport.x.to_i, viewport.y.to_i, has_coach, !@scenario.nil?)
 
       screen.column(pad: 20, gap: 16) do
-        screen.row(gap: 16) do
-          draw_board_card(screen, board)
+        # Top-align (align: 1 = CUI_ALIGN_START): CUI rows center children
+        # by default, which moved the board up and down whenever the coach
+        # balloon text changed the right column's height.
+        screen.row(gap: 16, align: 1) do
+          draw_board_card(screen, layout.board)
           screen.fixed_box(LibCui::Dir::Column, MOVES_WIDTH, gap: 12) do
             draw_status(screen)
-            draw_moves(screen, moves_h)
+            draw_moves(screen, layout.moves_h)
             draw_controls(screen)
           end
-          if wide
-            @panel.draw(screen, COACH_WIDTH, (viewport.y - 102).to_i - 150, false)
+          if layout.wide? && has_coach
+            @panel.draw(screen, COACH_WIDTH, layout.panel_h, false)
           end
         end
-        if @coach_config && !wide
-          @panel.draw(screen, (viewport.x - 40).to_i, (coach_h - 160).clamp(90, coach_h), true)
+        if has_coach && !layout.wide?
+          @panel.draw(screen, (viewport.x - 40).to_i, layout.panel_h, true)
         end
       end
       @panel.draw_copy_dialog(screen)
