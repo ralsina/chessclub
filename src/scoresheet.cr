@@ -12,7 +12,7 @@ module Chessclub
     def self.rows(game : Game, max_ply : Int32 = game.size) : Array(Row)
       limit = max_ply.clamp(0, game.size)
       white_first = game.white_moves_first?
-      start_num = (game.start_fen.split(' ')[5]?.try(&.to_i?) || 1).clamp(1, Int32::MAX)
+      start_fen = game.start_fen
 
       rows = [] of Row
       cur_num : Int32? = nil
@@ -28,7 +28,7 @@ module Chessclub
 
       (1..limit).each do |ply|
         is_white = white_first ? ply.odd? : ply.even?
-        num = white_first ? start_num + (ply - 1) // 2 : start_num + ply // 2
+        num = fullmove_number(white_first, start_fen, ply)
         if num != cur_num
           flush.call
           cur_num = num
@@ -43,6 +43,15 @@ module Chessclub
       end
       flush.call
       rows
+    end
+
+    # Full move number of the move at `ply` (or position fullmove at ply 0)
+    # for a line starting from `start_fen` (used for branch rows too).
+    def self.fullmove_number(white_first : Bool, start_fen : String, ply : Int32) : Int32
+      start = (start_fen.split(' ')[5]?.try(&.to_i?) || 1).clamp(1, Int32::MAX)
+      return start if ply <= 0
+
+      white_first ? start + (ply - 1) // 2 : start + ply // 2
     end
 
     # Index of the row holding `ply` (0 for the starting position), from

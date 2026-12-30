@@ -1105,10 +1105,12 @@ module Chessclub
           glide(branch, @shown_branch_ply, branch.ply)
           @shown_branch_ply = branch.ply
           start_branch_eval
-          # The scoresheet follows the line: past the game's rows and
-          # the marker, the line's rows are 36pt each.
-          above = ((@branch_at + 1) // 2) * (@game.clocks.present? ? TIMED_MOVE_ROW_HEIGHT : MOVE_ROW_HEIGHT) + 36
-          offset = {above + ((branch.ply - 1) // 2) * MOVE_ROW_HEIGHT - MOVE_IN_VIEW, 0.0}.max
+          # The scoresheet follows the line: past the game's drawn rows and
+          # the 36pt marker, the line's rows are MOVE_ROW_HEIGHT each.
+          pitch = @game.clocks.present? ? TIMED_MOVE_ROW_HEIGHT : MOVE_ROW_HEIGHT
+          above = Scoresheet.rows(@game, @branch_at).size * pitch + 36
+          branch_row = Scoresheet.row_index_for_ply(Scoresheet.rows(branch), branch.ply)
+          offset = {above + branch_row * MOVE_ROW_HEIGHT - MOVE_IN_VIEW, 0.0}.max
           screen.scroll_to("moves", offset)
         end
       else
@@ -1856,7 +1858,7 @@ module Chessclub
       more = shown.size < branch.moves.size ? " …" : ""
       screen.row(gap: 8, align: 1) do
         screen.badge(Lang.t("what if"), tone: LibCui::Tone::Warning)
-        screen.text("#{shown.join(" ")}#{more} — #{Lang.t("from move %{n}", n: @branch_at)}",
+        screen.text("#{shown.join(" ")}#{more} — #{Lang.t("from move %{n}", n: fork_fullmove_number)}",
           size: 12, nowrap: true, color: screen.token_color(LibCui::Token::TextSecondary))
         screen.spacer
         end_what_if if screen.button(Lang.t("back to the game"))
@@ -1970,17 +1972,23 @@ module Chessclub
     # What the game had played where the line left it: nothing at the
     # start position, the move otherwise. (English: the coach is told
     # this too.)
+    # Full move number at the fork (from the game's FEN fullmove counter
+    # and starting side, not raw half-move ply).
+    private def fork_fullmove_number : Int32
+      Scoresheet.fullmove_number(@game.white_moves_first?, @game.start_fen, @branch_at)
+    end
+
     private def where_it_left(game : Game) : String
       return "from the start position" if @branch_at.zero?
 
-      "from move #{@branch_at} — instead of #{@game.moves[@branch_at - 1]}"
+      "from move #{fork_fullmove_number} — instead of #{@game.moves[@branch_at - 1]}"
     end
 
     # The same, as the interface says it.
     private def where_it_left_text : String
       return Lang.t("from the start position") if @branch_at.zero?
 
-      Lang.t("from move %{n} — instead of %{move}", n: @branch_at,
+      Lang.t("from move %{n} — instead of %{move}", n: fork_fullmove_number,
         move: @game.moves[@branch_at - 1])
     end
 
@@ -1996,27 +2004,32 @@ module Chessclub
         end_what_if if screen.button(Lang.t("back"))
       end
 
-      ((branch.size + 1) // 2).times do |index|
+      rows = Scoresheet.rows(branch)
+      rows.each_with_index do |row, index|
         screen.row(gap: 8, height: MOVE_ROW_HEIGHT,
           background_color: index.even? ? screen.token_color(LibCui::Token::SurfaceMuted) : nil) do
-          screen.fixed_box(LibCui::Dir::Row, 26, gap: 0) do
-            screen.text("#{(@branch_at + index * 2 + 2) // 2}.", nowrap: true,
-              font: LibCui::Font::Mono)
+          screen.fixed_box(LibCui::Dir::Row, 36, gap: 0) do
+            screen.text(row.label, nowrap: true, font: LibCui::Font::Mono)
           end
-          [@branch_at + index * 2 + 1, @branch_at + index * 2 + 2].each do |ply|
-            next if ply > @branch_at + branch.size
+          draw_branch_cell(screen, branch, row.white_ply)
+          draw_branch_cell(screen, branch, row.black_ply)
+        end
+      end
+    end
 
-            san = branch.moves[ply - @branch_at - 1]
-            screen.fixed_box(LibCui::Dir::Row, @layout.cell_w, gap: 6) do
-              screen.fixed_box(LibCui::Dir::Column, @layout.san_w, gap: 2) do
-                screen.row do
-                  current = ply == @branch_at + branch.ply
-                  variant = current ? LibCui::ButtonVariant::Primary : LibCui::ButtonVariant::Ghost
-                  if screen.button("#{san}###bmove-#{ply}", variant: variant)
-                    branch.goto(ply - @branch_at)
-                  end
-                end
-              end
+    # One branch move cell indexed by branch ply (1..branch.size), in its
+    # mover's column (White left, Black right); empty cells hold width.
+    private def draw_branch_cell(screen : Cui::Frame, branch : Game, branch_ply : Int32?) : Nil
+      screen.fixed_box(LibCui::Dir::Row, @layout.cell_w, gap: 6) do
+        next unless p = branch_ply
+        next unless san = branch.moves[p - 1]?
+
+        screen.fixed_box(LibCui::Dir::Column, @layout.san_w, gap: 2) do
+          screen.row do
+            current = p == branch.ply
+            variant = current ? LibCui::ButtonVariant::Primary : LibCui::ButtonVariant::Ghost
+            if screen.button("#{san}###bmove-#{p}", variant: variant)
+              branch.goto(p)
             end
           end
         end
