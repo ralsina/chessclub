@@ -29,18 +29,18 @@ module Chessclub
   end
 
   module PuzzleUiFixtures
-    def self.puzzle(name : String) : Puzzles::Puzzle
-      game = Game.load("1. e4 e5 2. Nf3 Nc6 1-0")
+    def self.puzzle(name : String, pgn : String = "1. e4 e5 2. Nf3 Nc6 1-0") : Puzzles::Puzzle
+      game = Game.load(pgn)
       game.goto(2)
       fen = game.position.fen
-      best = game.position.move(Square.parse("d2"), Square.parse("d4")) || raise "d2d4 legal"
-      Puzzles::Puzzle.new(game, 2, fen, name, best, "d4", Label::Mistake, 1.5,
+      best = game.position.move(Square.parse("g1"), Square.parse("f3")) || raise "g1f3 legal"
+      Puzzles::Puzzle.new(game, 2, fen, name, best, "Nf3", Label::Mistake, 1.5,
         {} of Int32 => Verdict, {} of Int32 => Judgement, "opponent", "2026-12-30", Side::White)
     end
 
     def self.screen : PuzzlesScreen
       sut = PuzzlesScreen.new([] of Summary, PieceSet.open(PieceSet::BUNDLED), 10, "faile", "ralsina", nil)
-      sut.test_seed_two_puzzles([puzzle("Nf3"), puzzle("Nc3")])
+      sut.test_seed_two_puzzles([puzzle("Nf3"), puzzle("Nc3", "1. d4 d5 2. Nc3 Nf6 1-0")])
       sut
     end
   end
@@ -48,12 +48,28 @@ module Chessclub
   class PuzzlesScreen
     def test_seed_two_puzzles(list : Array(Puzzles::Puzzle)) : Nil
       @puzzles = list
-      @solved = Array.new(list.size, false)
+      refresh_solved
       @puzzle_game = fresh_game
     end
   end
 
   describe "Puzzles right-panel organization and Skip" do
+    around_each do |example|
+      sandbox = File.join(Dir.tempdir, "chessclub-puzzles-ui-#{Random::Secure.hex(4)}")
+      Dir.mkdir_p(sandbox)
+      previous = ENV["XDG_CACHE_HOME"]?
+      ENV["XDG_CACHE_HOME"] = sandbox
+      begin
+        example.run
+      ensure
+        if previous
+          ENV["XDG_CACHE_HOME"] = previous
+        else
+          ENV["XDG_CACHE_HOME"] = nil
+        end
+        system("rm -rf #{sandbox.inspect}")
+      end
+    end
     it "Skip advances to the next puzzle and clears reveal state instead of revealing" do
       sut = PuzzleUiFixtures.screen
       sut.test_puzzle_index.should eq(0)

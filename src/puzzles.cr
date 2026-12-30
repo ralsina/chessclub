@@ -8,6 +8,7 @@ require "./trends"
 require "./llm"
 require "./coach_panel"
 require "./play_through"
+require "./puzzle_progress"
 require "./lang"
 require "./fonts"
 
@@ -118,7 +119,7 @@ module Chessclub
     @panel : CoachPanel
     @puzzles : Array(Puzzles::Puzzle)
     @index : Int32 = 0
-    @solved : Array(Bool)
+    @solved : Array(Bool) = [] of Bool
     @puzzle_game : Game
     @selected : Square? = nil
     @board_state_cache : BoardState? = nil
@@ -156,7 +157,7 @@ module Chessclub
                    @engine_preference : String, @user : String, @coach_config : Coach::Config?)
       @mark = PieceMark.new(pieces, Piece.from_fen('N'))
       @puzzles = Puzzles.of(summaries, @user, @engine_preference, @depth)
-      @solved = Array.new(@puzzles.size, false)
+      refresh_solved
       @panel = CoachPanel.new(nil, Lang.t("no endpoint configured"))
       @puzzle_game = fresh_game
     end
@@ -253,8 +254,7 @@ module Chessclub
       return if found.empty?
 
       @puzzles = found
-      @solved = Array.new(found.size, false)
-      @index = 0
+      refresh_solved
       @puzzle_game = fresh_game
     end
 
@@ -339,7 +339,9 @@ module Chessclub
 
       @play_through_note_index = @play_through_index
       @play_through_note = if summary.redeemed
-                             @solved[@play_through_index] = true
+                             if solved_puzzle = @puzzles[@play_through_index]?
+                               mark_solved(solved_puzzle, @play_through_index)
+                             end
                              Lang.t("Play-through: redeemed!")
                            else
                              Lang.t("Play-through: tried, not redeemed yet")
@@ -352,6 +354,19 @@ module Chessclub
 
     private def solved? : Bool
       @index < @solved.size && @solved[@index]
+    end
+
+    # Restores solved flags from disk and opens on the first unsolved
+    # puzzle (or the first one when all are solved).
+    private def refresh_solved : Nil
+      keys = PuzzleProgress.load
+      @solved = @puzzles.map { |puzzle| keys.includes?(PuzzleProgress.key(puzzle)) }
+      @index = @solved.index(false) || 0
+    end
+
+    private def mark_solved(puzzle : Puzzles::Puzzle, index : Int32) : Nil
+      @solved[index] = true if (0...@solved.size).covers?(index)
+      PuzzleProgress.record(puzzle)
     end
 
     # ------------------------------------------------------------------
@@ -438,7 +453,7 @@ module Chessclub
       expected = puzzle.verdicts[puzzle.ply - 1]?.try(&.score.for(puzzle.side).pawns) || 0.0
       achieved = evaluation.score.for(puzzle.side).pawns
       if achieved + SOLVE_MARGIN >= expected
-        @solved[@index] = true
+        mark_solved(puzzle, @index)
         @flight = nil
         @last_note = Lang.t("Solved! You played %{played}; the engine preferred %{best}.",
           played: puzzle.played_san, best: puzzle.best_san || "?")
