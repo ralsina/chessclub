@@ -45,6 +45,9 @@ module Chessclub
     RETRY_FOR       = 120.seconds
     RETRY_PAUSE     = 2.seconds
     RETRY_PAUSE_MAX = 10.seconds
+    # How long a 429ing primary model keeps being tried before falling
+    # back to fallback_models (only when fallbacks are configured).
+    FALLBACK_GRACE  = 8.seconds
     MAX_TRACKED_IPS = 4096
     # The relay is for the coach, not a free chatbot: a prompt bigger
     # than this, or one that does not look like chess, is refused before
@@ -62,7 +65,10 @@ module Chessclub
       rate_per_min : Int32 = DEFAULT_RATE_PER_MIN,
       temperature : Float64 = DEFAULT_TEMPERATURE,
       retry_for : Time::Span = RETRY_FOR,
-      retry_pause : Time::Span = RETRY_PAUSE
+      retry_pause : Time::Span = RETRY_PAUSE,
+      fallback_models : Array(String) = [] of String,
+      fallback_grace : Time::Span = FALLBACK_GRACE,
+      attempt_timeout_min : Time::Span = 3.seconds
 
     class Limiter
       def initialize(@limit : Int32, @window : Time::Span = WINDOW)
@@ -127,10 +133,15 @@ module Chessclub
         apply_house_rules(payload)
 
         started = Time.instant
-        response, retries = relay(payload)
-        STDERR.puts "chessclub-proxy: #{client_ip(request)} -> #{@config.model}: HTTP #{response.status_code} in #{(Time.instant - started).total_milliseconds.round} ms#{retries.zero? ? "" : " (#{retries} retr#{retries == 1 ? "y" : "ies"})"}"
+        response, retries, used_model = relay(payload)
+        switch_note = used_model == @config.model ? "" : " (fallback for #{@config.model})"
+        retry_note = retries.zero? ? "" : " (#{retries} retr#{retries == 1 ? "y" : "ies"})"
+        STDERR.puts "chessclub-proxy: #{client_ip(request)} -> #{used_model}#{switch_note}: HTTP #{response.status_code} in #{(Time.instant - started).total_milliseconds.round} ms#{retry_note}"
         context.response.status_code = response.status_code
         context.response.content_type = response.headers["Content-Type"]? || "application/json"
+        if retry_after = response.headers["Retry-After"]?
+          context.response.headers["Retry-After"] = retry_after
+        end
         context.response.print(response.body)
       rescue ex : Exception
         send_json(context, 502, {"error" => {"message" => "upstream request failed: #{ex.message}"}})
@@ -242,36 +253,90 @@ module Chessclub
         true
       end
 
-      # Asks z.ai, and keeps asking while it says it is overloaded (429):
-      # it turns this model away several times running and takes a later
-      # try, so the relay absorbs that instead of the app's own retries —
-      # for up to the retry budget, waiting a little longer before each
-      # try. Answers the response and how many retries it took.
-      private def relay(payload : Hash) : Tuple(HTTP::Client::Response, Int32)
+      # Asks z.ai, retrying 429s and transient 5xx/timeouts up to the
+      # retry budget. With fallback_models set, the primary model gets
+      # fallback_grace on failures before moving on to fallbacks (which
+      # share the rest of retry_for). Every individual HTTP read timeout
+      # is bounded by the phase's remaining time so a hung primary call
+      # cannot stall fallback for minutes. Returns response, total
+      # retries, and the model that produced this response.
+      private def relay(payload : Hash) : {HTTP::Client::Response, Int32, String}
         uri = URI.parse("#{@config.upstream.rstrip('/')}/chat/completions")
         headers = HTTP::Headers{
           "Content-Type"  => "application/json",
           "Authorization" => "Bearer #{@config.api_key}",
         }
+        models = [@config.model] + @config.fallback_models
+        models = models.reject(&.empty?).uniq!
         deadline = Time.instant + @config.retry_for
+        total_retries = 0
+        last_response = nil.as(HTTP::Client::Response?)
+
+        models.each_with_index do |model, index|
+          phase_end = phase_deadline(index, models.size, deadline)
+          response, used = ask_with_retries(uri, headers, payload, model, phase_end)
+          total_retries += used
+          last_response = response
+          return {response, total_retries, model} unless retryable?(response)
+        end
+
+        {(last_response || raise "no model configured"), total_retries, @config.model}
+      end
+
+      private def retryable?(response : HTTP::Client::Response) : Bool
+        response.status_code == 429 || response.status_code >= 500
+      end
+
+      private def phase_deadline(index : Int32, count : Int32, overall : Time::Instant) : Time::Instant
+        return overall if count == 1
+
+        if index.zero?
+          {Time.instant + @config.fallback_grace, overall}.min
+        else
+          remaining = overall - Time.instant
+          remaining = Time::Span.zero if remaining < Time::Span.zero
+          left = count - index
+          slice = remaining / left
+          {Time.instant + slice, overall}.min
+        end
+      end
+
+      private def ask_with_retries(uri : URI, headers : HTTP::Headers, payload : Hash,
+                                   model : String, phase_end : Time::Instant) : {HTTP::Client::Response, Int32}
+        body_payload = payload.dup
+        body_payload["model"] = JSON::Any.new(model)
         pause = @config.retry_pause
         retries = 0
-        response = ask_upstream(uri, headers, payload)
-        while response.status_code == 429 && Time.instant + pause < deadline
+        response = ask_once(uri, headers, body_payload, phase_end)
+        while retryable?(response) && Time.instant + pause < phase_end
           retries += 1
           sleep pause
           pause = {pause * 1.5, RETRY_PAUSE_MAX}.min
-          response = ask_upstream(uri, headers, payload)
+          response = ask_once(uri, headers, body_payload, phase_end)
         end
         {response, retries}
       end
 
+      private def ask_once(uri : URI, headers : HTTP::Headers, payload : Hash,
+                           phase_end : Time::Instant) : HTTP::Client::Response
+        seconds_left = (phase_end - Time.instant).total_seconds.clamp(@config.attempt_timeout_min.total_seconds, 45.0)
+        ask_upstream(uri, headers, payload, seconds_left.seconds)
+      rescue IO::TimeoutError
+        # Hung or slow upstream: retryable inside the phase's budget.
+        # Connection errors (e.g. refused) are not rescued here — they
+        # fail straight to the caller's 502 as before.
+        response = HTTP::Client::Response.new(503, {"error" => {"message" => "upstream timed out"}}.to_json)
+        response.headers["Content-Type"] = "application/json"
+        response
+      end
+
       # One round trip to z.ai; the body is read in full before the
       # connection closes.
-      private def ask_upstream(uri : URI, headers : HTTP::Headers, payload : Hash) : HTTP::Client::Response
+      private def ask_upstream(uri : URI, headers : HTTP::Headers, payload : Hash,
+                               read_timeout : Time::Span = 300.seconds) : HTTP::Client::Response
         client = HTTP::Client.new(uri)
-        client.connect_timeout = 15.seconds
-        client.read_timeout = 300.seconds
+        client.connect_timeout = 10.seconds
+        client.read_timeout = read_timeout
         begin
           client.post(uri.request_target, headers: headers, body: payload.to_json)
         ensure

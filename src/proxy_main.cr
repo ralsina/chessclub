@@ -8,7 +8,7 @@ module Chessclub
       chessclub-proxy: a small chat proxy for the shared chessclub coach.
 
       Usage:
-        chessclub-proxy [--listen=<addr>] [--upstream=<url>] [--api-key=<key>] [--model=<model>] [--max-tokens=<n>] [--max-tokens-long=<n>] [--long-prompt-chars=<n>] [--rate=<n>] [--trust-proxy]
+        chessclub-proxy [--listen=<addr>] [--upstream=<url>] [--api-key=<key>] [--model=<model>] [--fallback-models=<models>] [--max-tokens=<n>] [--max-tokens-long=<n>] [--long-prompt-chars=<n>] [--rate=<n>] [--trust-proxy]
         chessclub-proxy -h | --help
         chessclub-proxy --version
 
@@ -20,6 +20,8 @@ module Chessclub
         --api-key=<key>       Upstream API key (or CHESSCLUB_PROXY_API_KEY, ZAI_API_KEY,
                               or ~/.config/chessclub/proxy-api-key).
         --model=<model>       Model forced on every request [default: #{DEFAULT_MODEL}].
+        --fallback-models=<models>  Comma-separated models to try (in order) when --model
+                              keeps answering 429 past #{FALLBACK_GRACE.total_seconds.to_i}s (e.g. glm-4.5-flash).
         --max-tokens=<n>      Cap on a small answer: chat, the summary [default: #{DEFAULT_MAX_TOKENS}].
         --max-tokens-long=<n>  Cap on a long answer, for prompts past --long-prompt-chars
                               (the per-move comments) [default: #{DEFAULT_MAX_TOKENS_LONG}].
@@ -53,6 +55,7 @@ module Chessclub
       max_tokens_long = (options.string("--max-tokens-long").to_i? || DEFAULT_MAX_TOKENS_LONG).clamp(1, 8192)
       long_prompt_chars = (options.string("--long-prompt-chars").to_i? || DEFAULT_LONG_PROMPT_CHARS).clamp(1, 1_000_000)
       rate = (options.string("--rate").to_i? || DEFAULT_RATE_PER_MIN).clamp(1, 10_000)
+      fallbacks = (options.string?("--fallback-models") || "").split(',').map(&.strip).reject(&.empty?)
       config = Config.new(
         api_key: api_key,
         upstream: options.string("--upstream"),
@@ -62,11 +65,13 @@ module Chessclub
         long_prompt_chars: long_prompt_chars,
         rate_per_min: rate,
         trust_proxy: options.bool?("--trust-proxy") == true,
+        fallback_models: fallbacks,
       )
       host, port = parse_listen(options.string("--listen"))
       server = self.server(config)
       address = server.bind_tcp(host, port)
-      STDERR.puts "chessclub-proxy: #{config.model}, max_tokens=#{config.max_tokens}/#{config.max_tokens_long} past #{config.long_prompt_chars} chars, rate=#{config.rate_per_min}/min -> #{config.upstream} on #{address}"
+      fallback_note = fallbacks.empty? ? "" : ", fallbacks=#{fallbacks.join(",")}"
+      STDERR.puts "chessclub-proxy: #{config.model}#{fallback_note}, max_tokens=#{config.max_tokens}/#{config.max_tokens_long} past #{config.long_prompt_chars} chars, rate=#{config.rate_per_min}/min -> #{config.upstream} on #{address}"
       server.listen
     end
 

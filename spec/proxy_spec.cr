@@ -221,6 +221,181 @@ describe Chessclub::Proxy do
     end
   end
 
+  it "falls back to another model when the primary keeps answering 429" do
+    models_seen = [] of String
+    lock = Mutex.new
+    upstream = HTTP::Server.new do |context|
+      raw = context.request.body.try(&.gets_to_end) || ""
+      model = JSON.parse(raw)["model"].as_s
+      lock.synchronize { models_seen << model }
+      context.response.content_type = "application/json"
+      if model == "glm-4.7-flash"
+        context.response.status_code = 429
+        context.response.print({"error" => {"code" => "1302", "message" => "Rate limit reached for requests"}}.to_json)
+      else
+        context.response.print({"choices" => [{"message" => {"role" => "assistant", "content" => "from fallback"}}]}.to_json)
+      end
+    end
+    address = upstream.bind_tcp("127.0.0.1", 0)
+    spawn { upstream.listen }
+    upstream_url = "http://127.0.0.1:#{address.port}/v1"
+    config = Chessclub::Proxy::Config.new("server-key", upstream: upstream_url,
+      model: "glm-4.7-flash", fallback_models: ["glm-4.5-flash"],
+      fallback_grace: 40.milliseconds, retry_pause: 10.milliseconds, retry_for: 3.seconds, rate_per_min: 100)
+    proxy, base = ProxyTestHelpers.start_proxy(config)
+
+    begin
+      started = Time.instant
+      response = HTTP::Client.post("#{base}/v1/chat/completions",
+        body: {"messages" => [{"role" => "user", "content" => "chess: 1. d4 d5 2. c4"}]}.to_json)
+      elapsed = Time.instant - started
+      response.status_code.should eq(200)
+      JSON.parse(response.body).dig("choices", 0, "message", "content").as_s.should eq("from fallback")
+      elapsed.should be < 2.seconds
+
+      seen = lock.synchronize { models_seen.dup }
+      seen.first.should eq("glm-4.7-flash")
+      seen.last.should eq("glm-4.5-flash")
+      seen.should contain("glm-4.5-flash")
+    ensure
+      proxy.close
+      upstream.close
+    end
+  end
+
+  it "stays on the primary model when it recovers inside fallback_grace" do
+    models_seen = [] of String
+    lock = Mutex.new
+    upstream = HTTP::Server.new do |context|
+      raw = context.request.body.try(&.gets_to_end) || ""
+      model = JSON.parse(raw)["model"].as_s
+      lock.synchronize { models_seen << model }
+      context.response.content_type = "application/json"
+      count = lock.synchronize { models_seen.size }
+      if count <= 1
+        context.response.status_code = 429
+        context.response.print({"error" => {"code" => "1305", "message" => "overloaded"}}.to_json)
+      else
+        context.response.print({"choices" => [{"message" => {"role" => "assistant", "content" => "primary recovered"}}]}.to_json)
+      end
+    end
+    address = upstream.bind_tcp("127.0.0.1", 0)
+    spawn { upstream.listen }
+    upstream_url = "http://127.0.0.1:#{address.port}/v1"
+    config = Chessclub::Proxy::Config.new("server-key", upstream: upstream_url,
+      model: "glm-4.7-flash", fallback_models: ["glm-4.5-flash"],
+      fallback_grace: 2.seconds, retry_pause: 10.milliseconds, retry_for: 5.seconds, rate_per_min: 100)
+    proxy, base = ProxyTestHelpers.start_proxy(config)
+
+    begin
+      response = HTTP::Client.post("#{base}/v1/chat/completions",
+        body: {"messages" => [{"role" => "user", "content" => "chess: 1. d4 d5 2. c4"}]}.to_json)
+      response.status_code.should eq(200)
+      JSON.parse(response.body).dig("choices", 0, "message", "content").as_s.should eq("primary recovered")
+      lock.synchronize { models_seen }.should eq(["glm-4.7-flash", "glm-4.7-flash"])
+    ensure
+      proxy.close
+      upstream.close
+    end
+  end
+
+  it "forwards Retry-After and upstream 429 body when every candidate model stays rate-limited" do
+    upstream = HTTP::Server.new do |context|
+      context.request.body.try(&.gets_to_end)
+      context.response.status_code = 429
+      context.response.headers["Retry-After"] = "7"
+      context.response.content_type = "application/json"
+      context.response.print({"error" => {"code" => "1302", "message" => "Rate limit reached for requests"}}.to_json)
+    end
+    address = upstream.bind_tcp("127.0.0.1", 0)
+    spawn { upstream.listen }
+    upstream_url = "http://127.0.0.1:#{address.port}/v1"
+    config = Chessclub::Proxy::Config.new("server-key", upstream: upstream_url,
+      model: "glm-4.7-flash", fallback_models: ["glm-4.5-flash"],
+      fallback_grace: 30.milliseconds, retry_pause: 15.milliseconds, retry_for: 150.milliseconds, rate_per_min: 100)
+    proxy, base = ProxyTestHelpers.start_proxy(config)
+
+    begin
+      response = HTTP::Client.post("#{base}/v1/chat/completions",
+        body: {"messages" => [{"role" => "user", "content" => "chess: 1. d4 d5 2. c4"}]}.to_json)
+      response.status_code.should eq(429)
+      response.headers["Retry-After"]?.should eq("7")
+      JSON.parse(response.body).dig("error", "message").as_s.should eq("Rate limit reached for requests")
+    ensure
+      proxy.close
+      upstream.close
+    end
+  end
+
+  it "moves to fallback promptly when a primary request hangs instead of answering 429" do
+    models_seen = [] of String
+    lock = Mutex.new
+    upstream = HTTP::Server.new do |context|
+      raw = context.request.body.try(&.gets_to_end) || ""
+      model = JSON.parse(raw)["model"].as_s
+      lock.synchronize { models_seen << model }
+      context.response.content_type = "application/json"
+      if model == "glm-4.7-flash"
+        sleep 2.seconds
+        context.response.print({"choices" => [{"message" => {"content" => "too late"}}]}.to_json)
+      else
+        context.response.print({"choices" => [{"message" => {"content" => "fast fallback"}}]}.to_json)
+      end
+    end
+    address = upstream.bind_tcp("127.0.0.1", 0)
+    spawn { upstream.listen }
+    upstream_url = "http://127.0.0.1:#{address.port}/v1"
+    config = Chessclub::Proxy::Config.new("server-key", upstream: upstream_url,
+      model: "glm-4.7-flash", fallback_models: ["glm-4.5-flash"],
+      fallback_grace: 120.milliseconds, attempt_timeout_min: 60.milliseconds,
+      retry_pause: 20.milliseconds, retry_for: 5.seconds, rate_per_min: 100)
+    proxy, base = ProxyTestHelpers.start_proxy(config)
+
+    begin
+      started = Time.instant
+      response = HTTP::Client.post("#{base}/v1/chat/completions",
+        body: {"messages" => [{"role" => "user", "content" => "chess: 1. d4 d5 2. c4"}]}.to_json)
+      elapsed = Time.instant - started
+      response.status_code.should eq(200)
+      JSON.parse(response.body).dig("choices", 0, "message", "content").as_s.should eq("fast fallback")
+      elapsed.should be < 1.5.seconds
+    ensure
+      proxy.close
+      upstream.close
+    end
+  end
+
+  it "retries a transient upstream 500 once without needing fallbacks" do
+    calls = Atomic.new(0)
+    upstream = HTTP::Server.new do |context|
+      context.request.body.try(&.gets_to_end)
+      attempt = calls.add(1)
+      context.response.content_type = "application/json"
+      if attempt.zero?
+        context.response.status_code = 500
+        context.response.print({"error" => "internal error"}.to_json)
+      else
+        context.response.print({"choices" => [{"message" => {"content" => "after 500"}}]}.to_json)
+      end
+    end
+    address = upstream.bind_tcp("127.0.0.1", 0)
+    spawn { upstream.listen }
+    upstream_url = "http://127.0.0.1:#{address.port}/v1"
+    config = Chessclub::Proxy::Config.new("server-key", upstream: upstream_url, retry_pause: 5.milliseconds, retry_for: 2.seconds)
+    proxy, base = ProxyTestHelpers.start_proxy(config)
+
+    begin
+      response = HTTP::Client.post("#{base}/v1/chat/completions",
+        body: {"messages" => [{"role" => "user", "content" => "chess: 1. d4 d5 2. c4"}]}.to_json)
+      response.status_code.should eq(200)
+      JSON.parse(response.body).dig("choices", 0, "message", "content").as_s.should eq("after 500")
+      calls.get.should eq(2)
+    ensure
+      proxy.close
+      upstream.close
+    end
+  end
+
   it "forces the model and token cap, and replaces the client's key" do
     upstream, upstream_url, asked = ProxyTestHelpers.fake_upstream
     config = Chessclub::Proxy::Config.new("server-key", upstream: upstream_url)
