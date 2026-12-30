@@ -28,6 +28,14 @@ module Chessclub
       moves_height_for(moves_h)
     end
 
+    def test_click_moment_chip(ply : Int32) : Nil
+      open_moment(ply)
+    end
+
+    def test_branch_open_raw? : Bool
+      !@branch.nil?
+    end
+
     def test_set_verdicts(verdicts : Hash(Int32, Verdict)) : Nil
       @verdicts = verdicts
     end
@@ -294,6 +302,82 @@ module Chessclub
         branch_h = window.test_moves_height_for(300)
         branch_h.should be < normal_h
         window.test_moves_height_for(140).should be >= 110
+      ensure
+        window.close
+      end
+    end
+  end
+
+  # Branch stub whose second move is the same Move struct as its first,
+  # which becomes illegal once played (simulating a broken replay base).
+  class RepeatingBranchGame < Game
+    @first_move : Move
+
+    def initialize(start_fen : String, @stub_size : Int32)
+      super(start_fen: start_fen)
+      @first_move = Position.new(start_fen).from_uci("e2e4") || raise "e2e4 legal"
+    end
+
+    def size : Int32
+      @stub_size
+    end
+
+    def ply : Int32
+      @stub_size
+    end
+
+    def move_at(ply : Int32) : Move?
+      ply >= 1 ? @first_move : nil
+    end
+  end
+
+  describe "BoardState branch consistency (#45)" do
+    it "replays the main prefix up to branch_at even when the game cursor moved back" do
+      game = Game.load("1. e4 d5 2. exd5 Qxd5 *")
+      game.goto(1)
+      branch = Game.new(start_fen: game.position.fen)
+      BoardStateSpecHelpers.play_uci(branch, "d7d5", "e4d5")
+
+      # Game cursor jumps back to ply 0 while the branch forked at ply 1 stays open.
+      game.goto(0)
+      state = BoardState.of(game, branch, 1)
+      state.fen.should eq(branch.position.fen)
+      state.position_key.should eq(BoardState.position_key(branch.position.fen))
+      state.line_moves.should eq(["e4", "d5", "exd5"])
+      state.branch_moves.should eq(["d5", "exd5"])
+      state.branch_start_ply.should eq(1)
+      state.game_ply.should eq(1)
+      state.last_move_san.should eq("exd5")
+      state.captured_by_white.should eq([Kind::Pawn])
+      state.material_lead.should eq(1)
+    end
+
+    it "never records SAN or captures for a move that fails to play" do
+      game = Game.load("1. d4 *")
+      branch = RepeatingBranchGame.new(game.start_fen, 2)
+
+      state = BoardState.of(game, branch, 0)
+      # Branch e4 played once; repeated e2e4 fails and stops recording.
+      state.branch_moves.should eq(["e4"])
+      state.line_moves.should eq(["e4"])
+      state.ply.should eq(1)
+      state.last_move_san.should eq("e4")
+      state.captured_by_white.should be_empty
+      state.captured_by_black.should be_empty
+      state.material_lead.should eq(0)
+    end
+
+    it "clicking a Key Moments chip closes an open what-if before jumping" do
+      game = Game.load("1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 *")
+      game.to_end
+      branch = Game.new(start_fen: game.position.fen)
+      window = Window.new(game, PieceSet.open(PieceSet::BUNDLED), 0, nil, engine: "faile")
+      begin
+        window.test_open_branch_state(branch, 6)
+        window.test_branch_open_raw?.should be_true
+        window.test_click_moment_chip(2)
+        window.test_branch_open_raw?.should be_false
+        game.ply.should eq(2)
       ensure
         window.close
       end

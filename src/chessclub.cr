@@ -1328,10 +1328,17 @@ module Chessclub
       screen.row(gap: 6) do
         moments.each do |moment|
           if screen.button("#{moment.mark} #{moment.san}")
-            @game.goto(moment.ply)
+            open_moment(moment.ply)
           end
         end
       end
+    end
+
+    # A Key Moments chip is a main-game position: close any what-if line
+    # first, like N/P jumps, graph bars and main scoresheet cells do.
+    private def open_moment(ply : Int32) : Nil
+      end_what_if
+      @game.goto(ply)
     end
 
     # The next or previous moment in the game, for the N and P keys.
@@ -1341,8 +1348,7 @@ module Chessclub
     private def jump_moment(steps : Int32) : Nil
       return unless target = moment_ahead(steps)
 
-      end_what_if
-      @game.goto(target)
+      open_moment(target)
     end
 
     # The moment in that direction from the move on the board, if there

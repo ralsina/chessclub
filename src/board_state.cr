@@ -83,16 +83,22 @@ module Chessclub
       last_move : Move? = nil
       last_san : String? = nil
 
-      base_ply = branch ? branch_at.clamp(0, game.ply) : game.ply
+      # On a branch the fork is branch_at on the game line, independent of
+      # where the main game cursor currently sits; never clamp to game.ply.
+      base_ply = branch ? branch_at.clamp(0, game.size) : game.ply
       in_branch = !branch.nil?
       branch_start = branch ? base_ply : nil
 
       walk = ->(g : Game, count : Int32) do
+        played = 0
         (1..count).each do |ply|
           move = g.move_at(ply)
           break unless move
           side_before = position.side_to_move
           san = San.of(position, move)
+          break unless position.play(move)
+
+          played += 1
           last_mover = side_before
           last_move = move
           last_san = san
@@ -104,19 +110,19 @@ module Chessclub
               captured_by_black << captured
             end
           end
-          position.play(move)
         end
+        played
       end
 
-      walk.call(game, base_ply)
+      played_base = walk.call(game, base_ply)
       line_size = game.size
-      ply = base_ply
+      ply = played_base
       if branch
         start = line_moves.size
-        walk.call(branch, branch.ply)
+        branch_played = walk.call(branch, branch.ply)
         branch_moves = line_moves[start..]
         line_size = branch.size
-        ply = branch.ply
+        ply = branch_played
       end
 
       captured_by_white.sort_by! { |kind| Review::PIECE_VALUES[kind] }
