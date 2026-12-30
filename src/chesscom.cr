@@ -69,6 +69,11 @@ module Chessclub
       end
     end
 
+    # All games of one monthly archive at its URL.
+    def self.month_archive(archive_url : String) : Array(Summary)
+      month_games(fetch(archive_url))
+    end
+
     # The newest games of a player: the last `months` archives, newest
     # first, up to `limit` of them.
     def self.latest(username : String, months : Int32 = 2, limit : Int32 = 40) : Array(Summary)

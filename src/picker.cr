@@ -1,4 +1,6 @@
 require "./chesscom"
+require "./archive_cache"
+require "./chesscom_sync"
 require "./lichess"
 require "./board"
 require "./cache"
@@ -166,6 +168,7 @@ module Chessclub
     # The engines whose verdicts may be cached.
     @fingerprints : Array(String)
     # How wide a game's card is, and the gap between cards.
+    PAGE_SIZE  =  60
     CARD_WIDTH = 264
     CARD_GAP   =  12
     BOARD_SIZE = 104
@@ -187,6 +190,11 @@ module Chessclub
     @practice_requested : Bool = false
     # The Puzzles button was clicked this frame.
     @puzzles_requested : Bool = false
+    # Full-archive sync in flight (or last result shown below the buttons).
+    @sync_job : ChesscomSync::Job? = nil
+    @sync_status : ChesscomSync::Status? = nil
+    @display_limit : Int32 = PAGE_SIZE
+    @filter_key : String = ""
 
     def initialize(@user : String, @source : String = "chesscom", @pieces : PieceSet = PieceSet.open(PieceSet::BUNDLED),
                    @depth : Int32 = 10, engine_preference : String = "auto")
@@ -267,7 +275,15 @@ module Chessclub
         @fetch_seq
       end
       Fiber::ExecutionContext::Isolated.new("picker") do
-        games = source == "lichess" ? Lichess.latest(user) : Chesscom.latest(user)
+        local = source == "lichess" ? [] of Summary : ArchiveCache.load_all(user)
+        games = begin
+          fresh = source == "lichess" ? Lichess.latest(user) : Chesscom.latest(user)
+          self.class.merge_newest(local, fresh)
+        rescue ex : Exception
+          raise ex if local.empty?
+
+          local
+        end
         # Snapshot the depth once so a settings save mid-map can never
         # produce a card list mixing two depths.
         fetch_depth = @depth
@@ -289,10 +305,11 @@ module Chessclub
     def frame(screen : Cui::Frame) : String?
       Fonts.install_once(screen)
       take_in
+      poll_sync(screen)
       # Both: the spinner wants every frame, and the timer brings the
       # loop back for the finished games even if a resize in the middle
       # of the loading cost it the animation.
-      if loading?
+      if loading? || !@sync_job.nil?
         screen.request_frames
         screen.request_wakeup(0.1_f32)
       end
@@ -302,6 +319,7 @@ module Chessclub
       screen.separator
       screen.column(pad: 20, gap: 12) do
         draw_actions(screen)
+        draw_sync_status(screen)
         draw_filters(screen) if @games.try(&.present?)
         draw_games(screen)
       end
@@ -408,6 +426,7 @@ module Chessclub
       @trends_requested = true if games_shown? && screen.button(Lang.t("Trends"))
       @practice_requested = true if screen.button(Lang.t("Practice"))
       @puzzles_requested = true if screen.button(Lang.t("Puzzles"))
+      start_sync if @source == "chesscom" && screen.button(Lang.t("Sync all"), disabled: !@sync_job.nil?)
       @import_open = true if screen.button(Lang.t("Import…"))
       fetch if @failed && screen.button(Lang.t("Try again"))
     end
@@ -452,14 +471,91 @@ module Chessclub
             clear_filters if screen.button(Lang.t("Clear filters"), variant: LibCui::ButtonVariant::Primary)
           end
         else
-          draw_game_grid(screen, entries)
+          draw_paged_grid(screen, entries)
         end
+      end
+    end
+
+    private def draw_paged_grid(screen : Cui::Frame, entries : Array(Tuple(Summary, Facts))) : Nil
+      draw_game_grid(screen, entries.first(@display_limit), entries.size)
+    end
+
+    # Merges two game lists newest first, keeping one copy per game URL
+    # (or PGN when a URL is absent); entries in `first` win on ties.
+    def self.merge_newest(first : Array(Summary), second : Array(Summary)) : Array(Summary)
+      seen = {} of String => Bool
+      merged = [] of Summary
+      (first + second).each do |game|
+        key = game.url.empty? ? game.pgn : game.url
+        next if seen[key]?
+
+        seen[key] = true
+        merged << game
+      end
+      merged.sort_by { |game| -game.end_time }
+    end
+
+    private def start_sync : Nil
+      return unless @sync_job.nil?
+
+      @sync_status = nil
+      @sync_job = ChesscomSync::Job.start(@user)
+    end
+
+    # Polls the background download on the main thread, where the game
+    # list and its facts are safe to replace.
+    private def poll_sync(screen : Cui::Frame) : Nil
+      job = @sync_job || return
+      st = job.status
+      if st.running
+        screen.request_frames
+        screen.request_wakeup(0.2_f32)
+        return
+      end
+
+      @sync_job = nil
+      @sync_status = st
+      @display_limit = PAGE_SIZE
+      screen.request_frames
+      return if st.error
+
+      result = job.take_result || return
+      @games = self.class.merge_newest(result, @games || [] of Summary)
+      @facts_depth = -1
+    end
+
+    private def draw_sync_status(screen : Cui::Frame) : Nil
+      if job = @sync_job
+        st = job.status
+        label = st.total_months > 0 ? Lang.t("Month %{done} of %{total} · %{n} games",
+          done: st.done_months, total: st.total_months, n: st.games) : Lang.t("Checking monthly archives…")
+        screen.column(gap: 4) do
+          screen.progress(st.fraction, label, tone: LibCui::Tone::Info)
+          screen.text(Lang.t("Downloading in the background — you can keep browsing."),
+            size: 12, color: screen.token_color(LibCui::Token::TextMuted))
+        end
+        return
+      end
+
+      st = @sync_status
+      return unless st
+      if err = st.error
+        @sync_status = nil if screen.alert(Lang.t("Could not sync all games"), err, tone: LibCui::Tone::Warning, dismissible: true)
+      else
+        screen.text(Lang.t("Archive synced: %{n} games on disk. Use filters to search all of them.", n: st.games),
+          size: 12, color: screen.token_color(LibCui::Token::TextMuted))
       end
     end
 
     # Filter bar above the cards: free-text opponent and opening searches
     # plus result and colour dropdowns, and a way back to all games.
     private def draw_filters(screen : Cui::Frame) : Nil
+      key = "#{filter_buffer_text(@opponent_filter_buf)}|#{filter_buffer_text(@opening_filter_buf)}|#{@filter_result_index}|#{@filter_side_index}"
+      if key != @filter_key
+        @filter_key = key
+        @display_limit = PAGE_SIZE
+      end
+
       screen.row(gap: 12, align: 1) do
         screen.search_input("picker-filter-opponent", @opponent_filter_buf, Lang.t("Opponent…"), grow: true)
         screen.search_input("picker-filter-opening", @opening_filter_buf, Lang.t("Opening or defense…"), grow: true)
@@ -480,6 +576,7 @@ module Chessclub
     end
 
     def clear_filters : Nil
+      @display_limit = PAGE_SIZE
       @opponent_filter_buf.fill(0_u8)
       @opening_filter_buf.fill(0_u8)
       @filter_result_index = 0
@@ -503,7 +600,7 @@ module Chessclub
       String.new(buf[0, length])
     end
 
-    private def draw_game_grid(screen : Cui::Frame, entries : Array(Tuple(Summary, Facts))) : Nil
+    private def draw_game_grid(screen : Cui::Frame, entries : Array(Tuple(Summary, Facts)), total_entries : Int32 = -1) : Nil
       # The cards fill the window: as many columns as fit, each as
       # wide as the window divided between them, and the list as tall
       # as what is left below the filters.
@@ -533,6 +630,19 @@ module Chessclub
               end
             end
           end
+          draw_show_more(screen, entries.size, total_entries)
+        end
+      end
+    end
+
+    private def draw_show_more(screen : Cui::Frame, shown : Int32, total_entries : Int32) : Nil
+      return if total_entries <= shown
+
+      screen.row(gap: 12, align: 1, pad_top: 4, pad_bottom: 12) do
+        screen.text(Lang.t("Showing %{shown} of %{total} games", shown: shown, total: total_entries),
+          size: 12, color: screen.token_color(LibCui::Token::TextMuted))
+        if screen.button(Lang.t("Show more"), variant: LibCui::ButtonVariant::Secondary)
+          @display_limit += PAGE_SIZE
         end
       end
     end

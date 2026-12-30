@@ -978,6 +978,51 @@ module Chessclub
     FR.merge!(PUZZLES_UI_FR)
     DE.merge!(PUZZLES_UI_DE)
 
+    SYNC_ES = {
+      "Sync all"                                                               => "Sincronizar todo",
+      "Month %{done} of %{total} · %{n} games"                                 => "Mes %{done} de %{total} · %{n} partidas",
+      "Checking monthly archives…"                                             => "Revisando archivos mensuales…",
+      "Downloading in the background — you can keep browsing."                 => "Descargando en segundo plano: puedes seguir navegando.",
+      "Could not sync all games"                                               => "No se pudieron sincronizar todas las partidas",
+      "Archive synced: %{n} games on disk. Use filters to search all of them." => "Archivo sincronizado: %{n} partidas en disco. Usa los filtros para buscar entre todas.",
+      "Showing %{shown} of %{total} games"                                     => "Mostrando %{shown} de %{total} partidas",
+      "Show more"                                                              => "Mostrar más",
+    }
+    SYNC_PT = {
+      "Sync all"                                                               => "Sincronizar tudo",
+      "Month %{done} of %{total} · %{n} games"                                 => "Mês %{done} de %{total} · %{n} partidas",
+      "Checking monthly archives…"                                             => "Verificando arquivos mensais…",
+      "Downloading in the background — you can keep browsing."                 => "Baixando em segundo plano — você pode continuar navegando.",
+      "Could not sync all games"                                               => "Não foi possível sincronizar todas as partidas",
+      "Archive synced: %{n} games on disk. Use filters to search all of them." => "Arquivo sincronizado: %{n} partidas em disco. Use os filtros para pesquisar todas.",
+      "Showing %{shown} of %{total} games"                                     => "Mostrando %{shown} de %{total} partidas",
+      "Show more"                                                              => "Mostrar mais",
+    }
+    SYNC_FR = {
+      "Sync all"                                                               => "Tout synchroniser",
+      "Month %{done} of %{total} · %{n} games"                                 => "Mois %{done} sur %{total} · %{n} parties",
+      "Checking monthly archives…"                                             => "Vérification des archives mensuelles…",
+      "Downloading in the background — you can keep browsing."                 => "Téléchargement en arrière-plan — vous pouvez continuer à naviguer.",
+      "Could not sync all games"                                               => "Impossible de synchroniser toutes les parties",
+      "Archive synced: %{n} games on disk. Use filters to search all of them." => "Archive synchronisée : %{n} parties sur le disque. Utilisez les filtres pour toutes les chercher.",
+      "Showing %{shown} of %{total} games"                                     => "Affichage de %{shown} sur %{total} parties",
+      "Show more"                                                              => "Afficher plus",
+    }
+    SYNC_DE = {
+      "Sync all"                                                               => "Alles synchronisieren",
+      "Month %{done} of %{total} · %{n} games"                                 => "Monat %{done} von %{total} · %{n} Partien",
+      "Checking monthly archives…"                                             => "Monatsarchive werden geprüft…",
+      "Downloading in the background — you can keep browsing."                 => "Lädt im Hintergrund — du kannst weiterstöbern.",
+      "Could not sync all games"                                               => "Nicht alle Partien konnten synchronisiert werden",
+      "Archive synced: %{n} games on disk. Use filters to search all of them." => "Archiv synchronisiert: %{n} Partien auf dem Datenträger. Nutze die Filter, um alle zu durchsuchen.",
+      "Showing %{shown} of %{total} games"                                     => "%{shown} von %{total} Partien angezeigt",
+      "Show more"                                                              => "Mehr anzeigen",
+    }
+    ES.merge!(SYNC_ES)
+    PT.merge!(SYNC_PT)
+    FR.merge!(SYNC_FR)
+    DE.merge!(SYNC_DE)
+
     DICTIONARIES = {"es" => ES, "pt" => PT, "fr" => FR, "de" => DE}
 
     # The endings the sites word themselves — chess.com writes whole
