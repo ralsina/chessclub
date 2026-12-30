@@ -193,6 +193,8 @@ module Chessclub
     # Stops the engine, for when the view is left.
     def close : Nil
       release_engine
+      @openings.try(&.close)
+      @openings = nil
     end
 
     # Releases just the engine (e.g. when the finished game is handed to
@@ -276,6 +278,7 @@ module Chessclub
       @selected = nil
       @over = nil
       @game = fresh_game
+      @openings.try(&.close)
       @openings = nil
       @opening_label = nil
       @eval_bar.show(nil)

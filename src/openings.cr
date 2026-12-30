@@ -29,12 +29,19 @@ module Chessclub
     # What the explorer classifies the position after the game's first
     # moves as. Nil when the game left the book or the answer names
     # nothing.
-    def self.from_explorer(game : Game, explorer_url : String = EXPLORER_URL) : String?
+    def self.from_explorer(game : Game, explorer_url : String = EXPLORER_URL,
+                           client : HTTP::Client? = nil) : String?
       plays = uci_moves(game).first(PLAY_LIMIT)
       return if plays.empty?
 
       url = "#{explorer_url}?play=#{URI.encode_www_form(plays.join(","))}"
-      response = HTTP::Client.get(url, headers: HTTP::Headers{"User-Agent" => USER_AGENT})
+      headers = HTTP::Headers{"User-Agent" => USER_AGENT}
+      response = if http = client
+                   uri = URI.parse(url)
+                   http.get(uri.request_target, headers: headers)
+                 else
+                   HTTP::Client.get(url, headers: headers)
+                 end
       unless response.success?
         raise Error.new("HTTP #{response.status_code} from the opening explorer")
       end
@@ -75,31 +82,83 @@ module Chessclub
       @lock : Mutex
       @arrived : String? = nil
       @started : Bool = false
+      @closed : Bool = false
+      @client : HTTP::Client? = nil
+      @task : Fiber::ExecutionContext::Isolated? = nil
 
-      def initialize(explorer_url : String = EXPLORER_URL)
+      def initialize(@explorer_url : String = EXPLORER_URL)
         @lock = Mutex.new
-        @explorer_url = explorer_url
       end
 
       def start(game : Game) : Nil
-        return if @started
-
-        @started = true
         # The headers know it already: no request needed.
         return if game.opening_label
 
-        # Runs on a pooled thread (Isolated context) that is returned to
-        # the pool when the lookup finishes, so dropped lookups leak none.
-        Fiber::ExecutionContext::Isolated.new("openings") do
-          label = Openings.from_explorer(game, @explorer_url)
-          @lock.synchronize { @arrived = label } if label
-        rescue
-          # No label: the display stays silent about the opening.
+        @lock.synchronize do
+          return if @started || @closed
+          @started = true
+          # Runs on a pooled thread (Isolated context) that is returned to
+          # the pool when the lookup finishes, so dropped lookups leak none.
+          @task = Fiber::ExecutionContext::Isolated.new("openings") { run_lookup(game) }
         end
+      end
+
+      # Stops an in-flight lookup and waits for its thread to leave OpenSSL
+      # before returning, so callers' close cannot leave threads running
+      # through process exit (exit() tears down pthread/OpenSSL globals).
+      def close : Nil
+        task = @lock.synchronize do
+          @closed = true
+          @client.try(&.close)
+          @task
+        end
+        return unless task
+
+        deadline = Time.instant + 1.second
+        while task.running? && Time.instant < deadline
+          sleep 5.milliseconds
+        end
+        task.wait unless task.running?
+      rescue
+        # Already gone: nothing left to join.
       end
 
       def poll : String?
         @lock.synchronize { @arrived.try { |label| @arrived = nil; label } }
+      end
+
+      private def run_lookup(game : Game) : Nil
+        client : HTTP::Client? = nil
+        begin
+          plays = Openings.uci_moves(game).first(PLAY_LIMIT)
+          return if plays.empty?
+
+          uri = URI.parse("#{@explorer_url}?play=#{URI.encode_www_form(plays.join(","))}")
+          http = HTTP::Client.new(uri)
+          http.connect_timeout = 5.seconds
+          http.read_timeout = 5.seconds
+          refused = @lock.synchronize do
+            if @closed
+              true
+            else
+              @client = http
+              false
+            end
+          end
+          if refused
+            http.close
+            return
+          end
+          client = http
+
+          label = Openings.from_explorer(game, @explorer_url, client: http)
+          @lock.synchronize { @arrived = label } if label && !@closed
+        rescue
+          # No label: the display stays silent about the opening.
+        ensure
+          client.try(&.close)
+          @lock.synchronize { @client = nil }
+        end
       end
     end
   end

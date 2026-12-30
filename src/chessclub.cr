@@ -976,6 +976,7 @@ module Chessclub
       @analyst = nil
       @engine.try(&.close)
       @engine = nil
+      @openings.close
       end_what_if
     end
 
