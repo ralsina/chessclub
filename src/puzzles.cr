@@ -76,6 +76,31 @@ module Chessclub
     end
   end
 
+  # Responsive geometry for the puzzle screen: board plus explained side
+  # cards side by side when wide enough, or board over a scrollable card
+  # column when narrow. Pure model so narrow/wide constraints are spec'd.
+  record PuzzlesLayout, narrow : Bool, board : Int32, card_w : Int32, side_height : Int32 do
+    NARROW_BELOW = 920
+
+    def narrow? : Bool
+      narrow
+    end
+
+    def self.of(vw : Int32, vh : Int32) : PuzzlesLayout
+      if vw < NARROW_BELOW
+        board = {vw - 64, (vh * 0.46).to_i, 560}.min.clamp(180, 560)
+        card_w = (vw - 64).clamp(200, 640)
+        side_height = (vh - 108).clamp(200, 2400)
+        PuzzlesLayout.new(true, board, card_w, side_height)
+      else
+        board = {vh - 240, vw - 396}.min.clamp(220, 640)
+        card_w = (vw - board - 92).clamp(280, 360)
+        side_height = (vh - 120).clamp(240, 1600)
+        PuzzlesLayout.new(false, board, card_w, side_height)
+      end
+    end
+  end
+
   # The puzzle screen: the position on the review's own board, the
   # player's attempt checked against what the best kept, hints from a
   # mark to the coach's word.
@@ -168,25 +193,53 @@ module Chessclub
 
       back = draw_header(screen)
       viewport = screen.viewport_size
-      board = (viewport.y - 240).clamp(280, 640).to_i
-      side_height = (viewport.y.to_i - 120).clamp(260, 1600)
-      screen.row(pad: 20, gap: 16) do
-        draw_board_card(screen, board)
-        screen.fixed_box(LibCui::Dir::Column, COLUMN_WIDTH, gap: 0) do
-          screen.scroll(id: "puzzle-side", height: side_height) do
-            screen.column(gap: 12) do
-              draw_status(screen)
-              draw_controls(screen)
-              @panel.draw(screen, COLUMN_WIDTH - 4, COACH_HEIGHT, false) if @coach
-            end
-          end
-        end
-      end
+      layout = PuzzlesLayout.of(viewport.x.to_i, viewport.y.to_i)
+      layout.narrow? ? draw_narrow_body(screen, layout) : draw_wide_body(screen, layout)
       draw_play_through_dialog(screen)
       @panel.draw_copy_dialog(screen)
 
       escape = screen.key_pressed?(LibCui::Key::Escape) && !@play_through_open
       (back || escape) ? :back : :stay
+    end
+
+    private def draw_narrow_body(screen : Cui::Frame, layout : PuzzlesLayout) : Nil
+      # Narrow: board centered above the cards in one outer vertical scroll
+      # so every action stays reachable at any height.
+      screen.scroll(id: "puzzles-narrow-scroll", height: layout.side_height) do
+        screen.column(pad: 16, gap: 14) do
+          screen.row do
+            screen.spacer
+            draw_board_card(screen, layout.board)
+            screen.spacer
+          end
+          screen.row do
+            screen.spacer
+            screen.fixed_box(LibCui::Dir::Column, layout.card_w, gap: 0) do
+              draw_cards_column(screen, layout.card_w)
+            end
+            screen.spacer
+          end
+        end
+      end
+    end
+
+    private def draw_wide_body(screen : Cui::Frame, layout : PuzzlesLayout) : Nil
+      screen.row(pad: 20, gap: 16) do
+        draw_board_card(screen, layout.board)
+        screen.fixed_box(LibCui::Dir::Column, layout.card_w, gap: 0) do
+          screen.scroll(id: "puzzle-side-cards", height: layout.side_height) do
+            draw_cards_column(screen, layout.card_w)
+          end
+        end
+      end
+    end
+
+    private def draw_cards_column(screen : Cui::Frame, width : Int32) : Nil
+      screen.column(gap: 12) do
+        draw_status(screen)
+        draw_controls(screen)
+        @panel.draw(screen, width - 4, COACH_HEIGHT, false) if @coach
+      end
     end
 
     # The games' verdicts may have arrived since the screen opened — the
@@ -536,14 +589,14 @@ module Chessclub
     private def draw_controls(screen : Cui::Frame) : Nil
       screen.card(pad: 12, gap: 8) do
         screen.text(Lang.t("Solve the position"), size: 12, color: screen.token_color(LibCui::Token::TextMuted))
-        screen.row(gap: 8) do
+        screen.row(gap: 8, wrap: true) do
           hint if screen.button(Lang.t("Hint"), variant: LibCui::ButtonVariant::Secondary, disabled: solved? || @puzzles.empty?)
           reveal if screen.button(Lang.t("Show solution"), disabled: @puzzles.empty?)
         end
         screen.text(Lang.t("Hints highlight the piece, then the square. Show solution reveals the answer, or skip to the next puzzle."),
           size: 12, color: screen.token_color(LibCui::Token::TextMuted))
         screen.separator
-        screen.row(gap: 8, align: 1) do
+        screen.row(gap: 8, align: 1, wrap: true) do
           skip_puzzle if screen.button(Lang.t("Skip"), disabled: !can_skip_puzzle?)
           screen.spacer
           if screen.icon_button(Cui::CUI_ICON_CHEVRON_LEFT, Lang.t("Previous puzzle"), disabled: @index.zero? || @puzzles.empty?)

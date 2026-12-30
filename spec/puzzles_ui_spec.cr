@@ -93,4 +93,29 @@ module Chessclub
       Lang.code = "en"
     end
   end
+
+  describe PuzzlesLayout do
+    it "keeps board and side cards inside viewport in wide mode including edge width" do
+      [{1440, 840}, {1040, 780}, {920, 780}].each do |width, height|
+        layout = PuzzlesLayout.of(width, height)
+        layout.narrow?.should be_false
+        layout.card_w.should be >= 280
+        layout.board.should be >= 240
+        # Board card pad (24) + outer padding/gap (<= 52) + card_w must fit.
+        (layout.board + 24 + 52 + layout.card_w).should be <= width
+      end
+    end
+
+    it "stacks board above full-width cards in narrow mode with bounded board and card width" do
+      [{880, 960}, {640, 800}, {400, 800}].each do |width, height|
+        layout = PuzzlesLayout.of(width, height)
+        layout.narrow?.should be_true
+        # Board card padding (24) plus outer scroll padding (<= 32) fits inside width.
+        (layout.board + 24 + 32).should be <= width
+        layout.board.should be <= ((height * 0.6).to_i)
+        (layout.card_w + 24 + 32).should be <= width
+        layout.side_height.should be >= 200
+      end
+    end
+  end
 end
