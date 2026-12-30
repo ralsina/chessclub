@@ -930,10 +930,53 @@ module Chessclub
       "Coach notes: off"                                                                                                   => "Trainer-Notizen: aus",
     }
 
+    # Revenge / Puzzles action-group labels and explanations (and the
+    # Skip/progress strings that were previously untranslated).
+    PUZZLES_UI_ES = {
+      "Skip"                                                                                                                         => "Saltar",
+      "solved %{k} of %{m}"                                                                                                          => "%{k} de %{m} resueltos",
+      "Solve the position"                                                                                                           => "Resuelve la posición",
+      "Hints highlight the piece, then the square. Show solution reveals the answer, or skip to the next puzzle."                    => "Las pistas marcan la pieza y luego la casilla. Ver solución la muestra; también puedes saltar a la siguiente.",
+      "Go deeper"                                                                                                                    => "Profundiza",
+      "Practise this position against an opponent at your level. Convert the advantage or fight back, with coach notes as you play." => "Practica esta posición contra un rival de tu nivel. Convierte la ventaja o reacciona, con notas del entrenador mientras juegas.",
+      "Open the full game review to see what happened next and how the whole game was graded."                                       => "Abre la revisión completa para ver qué pasó después y cómo se valoró toda la partida.",
+    }
+    PUZZLES_UI_PT = {
+      "Skip"                                                                                                                         => "Pular",
+      "solved %{k} of %{m}"                                                                                                          => "%{k} de %{m} resolvidos",
+      "Solve the position"                                                                                                           => "Resolva a posição",
+      "Hints highlight the piece, then the square. Show solution reveals the answer, or skip to the next puzzle."                    => "As dicas marcam a peça e depois a casa. Ver solução mostra a resposta, ou pule para o próximo.",
+      "Go deeper"                                                                                                                    => "Aprofunde",
+      "Practise this position against an opponent at your level. Convert the advantage or fight back, with coach notes as you play." => "Pratique esta posição contra um adversário do seu nível. Converta a vantagem ou reaja, com notas do treinador durante o jogo.",
+      "Open the full game review to see what happened next and how the whole game was graded."                                       => "Abra a revisão completa para ver o que aconteceu depois e como a partida toda foi avaliada.",
+    }
+    PUZZLES_UI_FR = {
+      "Skip"                                                                                                                         => "Passer",
+      "solved %{k} of %{m}"                                                                                                          => "%{k} sur %{m} résolus",
+      "Solve the position"                                                                                                           => "Résolvez la position",
+      "Hints highlight the piece, then the square. Show solution reveals the answer, or skip to the next puzzle."                    => "Les indices marquent la pièce puis la case. Voir la solution affiche la réponse, ou passez à l'exercice suivant.",
+      "Go deeper"                                                                                                                    => "Approfondir",
+      "Practise this position against an opponent at your level. Convert the advantage or fight back, with coach notes as you play." => "Entraînez-vous sur cette position contre un adversaire de votre niveau. Concrétisez ou défendez, avec des notes du coach.",
+      "Open the full game review to see what happened next and how the whole game was graded."                                       => "Ouvrez la revue complète pour voir la suite et la notation de toute la partie.",
+    }
+    PUZZLES_UI_DE = {
+      "Skip"                                                                                                                         => "Überspringen",
+      "solved %{k} of %{m}"                                                                                                          => "%{k} von %{m} gelöst",
+      "Solve the position"                                                                                                           => "Löse die Stellung",
+      "Hints highlight the piece, then the square. Show solution reveals the answer, or skip to the next puzzle."                    => "Hinweise markieren erst die Figur, dann das Feld. Lösung zeigen verrät die Antwort — oder springe zur nächsten.",
+      "Go deeper"                                                                                                                    => "Vertiefen",
+      "Practise this position against an opponent at your level. Convert the advantage or fight back, with coach notes as you play." => "Übe diese Stellung gegen einen Gegner auf deinem Niveau. Verwandle den Vorteil oder halte stand — mit Coach-Notizen beim Spielen.",
+      "Open the full game review to see what happened next and how the whole game was graded."                                       => "Öffne die vollständige Analyse, um den weiteren Verlauf und die Bewertung der Partie zu sehen.",
+    }
+
     ES.merge!(PLAY_THROUGH_ES)
     PT.merge!(PLAY_THROUGH_PT)
     FR.merge!(PLAY_THROUGH_FR)
     DE.merge!(PLAY_THROUGH_DE)
+    ES.merge!(PUZZLES_UI_ES)
+    PT.merge!(PUZZLES_UI_PT)
+    FR.merge!(PUZZLES_UI_FR)
+    DE.merge!(PUZZLES_UI_DE)
 
     DICTIONARIES = {"es" => ES, "pt" => PT, "fr" => FR, "de" => DE}
 

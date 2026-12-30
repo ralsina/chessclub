@@ -169,12 +169,17 @@ module Chessclub
       back = draw_header(screen)
       viewport = screen.viewport_size
       board = (viewport.y - 240).clamp(280, 640).to_i
+      side_height = (viewport.y.to_i - 120).clamp(260, 1600)
       screen.row(pad: 20, gap: 16) do
         draw_board_card(screen, board)
-        screen.fixed_box(LibCui::Dir::Column, COLUMN_WIDTH, gap: 12) do
-          draw_status(screen)
-          draw_controls(screen)
-          @panel.draw(screen, COLUMN_WIDTH, COACH_HEIGHT, false) if @coach
+        screen.fixed_box(LibCui::Dir::Column, COLUMN_WIDTH, gap: 0) do
+          screen.scroll(id: "puzzle-side", height: side_height) do
+            screen.column(gap: 12) do
+              draw_status(screen)
+              draw_controls(screen)
+              @panel.draw(screen, COLUMN_WIDTH - 4, COACH_HEIGHT, false) if @coach
+            end
+          end
         end
       end
       draw_play_through_dialog(screen)
@@ -499,46 +504,77 @@ module Chessclub
 
     private def draw_status(screen : Cui::Frame) : Nil
       if @puzzles.empty?
-        screen.text(Lang.t("No puzzles yet in your last %{n} games. They come from games the engine has judged: review one, or let the background warm-up finish.",
-          n: @summaries.size))
+        screen.card(pad: 12, gap: 6) do
+          screen.text(Lang.t("No puzzles yet in your last %{n} games. They come from games the engine has judged: review one, or let the background warm-up finish.",
+            n: @summaries.size), size: 13)
+        end
         return
       end
+
       if puzzle = @puzzles[@index]?
-        screen.text(Lang.t("Puzzle %{n} of %{m}", n: @index + 1, m: @puzzles.size),
-          font: LibCui::Font::Mono)
-        screen.text(Lang.t("Your %{label} as %{colour} — find the better move.",
-          label: puzzle.label.label_name,
-          colour: puzzle.side.white? ? Lang.t("White") : Lang.t("Black")),
-          color: screen.token_color(LibCui::Token::TextSecondary))
+        screen.card(pad: 12, gap: 6) do
+          screen.row(gap: 8, align: 1) do
+            screen.text(Lang.t("Puzzle %{n} of %{m}", n: @index + 1, m: @puzzles.size), size: 14)
+            screen.spacer
+            screen.badge(Lang.t("solved %{k} of %{m}", k: @solved.count { |done| done }, m: @puzzles.size),
+              tone: LibCui::Tone::Neutral, small: true)
+          end
+          screen.text(Lang.t("Your %{label} as %{colour} — find the better move.",
+            label: puzzle.label.label_name,
+            colour: puzzle.side.white? ? Lang.t("White") : Lang.t("Black")),
+            size: 12, color: screen.token_color(LibCui::Token::TextSecondary))
+          if note = @last_note
+            screen.text(note, size: 12, color: screen.token_color(LibCui::Token::TextSecondary))
+          end
+          if @play_through_note_index == @index && (pt_note = @play_through_note)
+            screen.text(pt_note, size: 12, color: screen.token_color(LibCui::Token::TextSecondary))
+          end
+        end
       end
-      if note = @last_note
-        screen.text(note, color: screen.token_color(LibCui::Token::TextSecondary))
-      end
-      if @play_through_note_index == @index && (pt_note = @play_through_note)
-        screen.text(pt_note, size: 12, color: screen.token_color(LibCui::Token::TextSecondary))
-      end
-      screen.text(Lang.t("solved %{k} of %{m}", k: @solved.count { |done| done }, m: @puzzles.size),
-        size: 12, color: screen.token_color(LibCui::Token::TextMuted))
     end
 
     private def draw_controls(screen : Cui::Frame) : Nil
-      screen.row(gap: 8) do
-        if screen.icon_button(Cui::CUI_ICON_CHEVRON_LEFT, Lang.t("Previous puzzle"), disabled: @index.zero?)
-          goto_puzzle(-1)
+      screen.card(pad: 12, gap: 8) do
+        screen.text(Lang.t("Solve the position"), size: 12, color: screen.token_color(LibCui::Token::TextMuted))
+        screen.row(gap: 8) do
+          hint if screen.button(Lang.t("Hint"), variant: LibCui::ButtonVariant::Secondary, disabled: solved? || @puzzles.empty?)
+          reveal if screen.button(Lang.t("Show solution"), disabled: @puzzles.empty?)
         end
-        if screen.icon_button(Cui::CUI_ICON_CHEVRON_RIGHT, Lang.t("Next puzzle"), disabled: @index >= @puzzles.size - 1)
-          goto_puzzle(1)
+        screen.text(Lang.t("Hints highlight the piece, then the square. Show solution reveals the answer, or skip to the next puzzle."),
+          size: 12, color: screen.token_color(LibCui::Token::TextMuted))
+        screen.separator
+        screen.row(gap: 8, align: 1) do
+          skip_puzzle if screen.button(Lang.t("Skip"), disabled: !can_skip_puzzle?)
+          screen.spacer
+          if screen.icon_button(Cui::CUI_ICON_CHEVRON_LEFT, Lang.t("Previous puzzle"), disabled: @index.zero? || @puzzles.empty?)
+            goto_puzzle(-1)
+          end
+          if screen.icon_button(Cui::CUI_ICON_CHEVRON_RIGHT, Lang.t("Next puzzle"), disabled: @index >= @puzzles.size - 1 || @puzzles.empty?)
+            goto_puzzle(1)
+          end
         end
-        hint if screen.button(Lang.t("Hint"), disabled: solved? || @puzzles.empty?)
-        reveal if screen.button(Lang.t("Show solution"), disabled: @puzzles.empty?)
       end
-      screen.row(gap: 8) do
-        reveal if screen.button(Lang.t("Skip"), disabled: @puzzles.empty?)
-        @review_game = puzzle.try(&.game) if screen.button(Lang.t("Review this game"), disabled: @puzzles.empty?)
+
+      screen.card(pad: 12, gap: 8) do
+        screen.text(Lang.t("Go deeper"), size: 12, color: screen.token_color(LibCui::Token::TextMuted))
+        open_play_through_options if screen.button(Lang.t("Play through…"), variant: LibCui::ButtonVariant::Primary, disabled: @puzzles.empty?, full_width: true)
+        screen.text(Lang.t("Practise this position against an opponent at your level. Convert the advantage or fight back, with coach notes as you play."),
+          size: 12, color: screen.token_color(LibCui::Token::TextMuted))
+        screen.separator
+        @review_game = puzzle.try(&.game) if screen.button(Lang.t("Review this game"), variant: LibCui::ButtonVariant::Outline, disabled: @puzzles.empty?, full_width: true)
+        screen.text(Lang.t("Open the full game review to see what happened next and how the whole game was graded."),
+          size: 12, color: screen.token_color(LibCui::Token::TextMuted))
       end
-      screen.row(gap: 8) do
-        open_play_through_options if screen.button(Lang.t("Play through…"), variant: LibCui::ButtonVariant::Primary, disabled: @puzzles.empty?)
-      end
+    end
+
+    private def can_skip_puzzle? : Bool
+      @index < @puzzles.size - 1
+    end
+
+    private def skip_puzzle : Nil
+      return unless can_skip_puzzle?
+
+      goto_puzzle(1)
     end
 
     private def draw_play_through_dialog(screen : Cui::Frame) : Nil
