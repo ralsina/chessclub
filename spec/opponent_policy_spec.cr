@@ -107,8 +107,8 @@ module Chessclub
       s1 = Summary.new("1", "ralsina", "a", "win", "loss", "blitz", true, 1_i64, %([WhiteElo "1360"]\n\n1. e4 *))
       s2 = Summary.new("2", "b", "ralsina", "win", "loss", "blitz", true, 2_i64, %([WhiteElo "1490"]\n[BlackElo "1395"]\n\n1. d4 *))
       s3 = Summary.new("3", "ralsina", "c", "win", "loss", "blitz", true, 3_i64, %([WhiteElo "?"]\n\n1. e4 *))
-      PracticeScreen.typical_user_elo([s1, s2, s3], "ralsina").should eq(1400)
-      PracticeScreen.typical_user_elo([] of Summary, "ralsina").should be_nil
+      PlayThrough.typical_user_elo([s1, s2, s3], "ralsina").should eq(1400)
+      PlayThrough.typical_user_elo([] of Summary, "ralsina").should be_nil
     end
 
     it "PracticeScreen uses target Elo profile for depth and candidate choice, and full move for nil" do

@@ -105,6 +105,12 @@ module Chessclub
     # its own execution context, so they cross through here under a lock.
     @arrived : Array(ChatMessage)
     @lock : Mutex
+    # Separate channel for stateless move notes: never touches @turns,
+    # @messages or @thinking, so user chat is never starved by notes and
+    # note prompts never grow with conversation history.
+    @note_lock : Mutex
+    @note_busy : Bool
+    @notes_arrived : Array({String, String?})
     # The pre-cooked comments, while they are being asked for and once
     # they have arrived.
     @comments_requested : Bool = false
@@ -143,6 +149,23 @@ module Chessclub
     # The coach's opening move on a batch of games.
     TRENDS_QUESTION = "What do these games say about how I am playing?"
 
+    # Persona for short, stateless move notes that land in the coach
+    # balloon. Kept brief on purpose: short prompts and short replies are
+    # what make a note arrive while the move is still on the player's mind.
+    NOTE_SYSTEM = <<-TEXT
+      You are a chess coach watching a player practise. Give concrete feedback on
+      the player's move just played in at most two short sentences (at most 40
+      words). Ground every claim in the supplied evaluations and engine top
+      moves and lines: only name moves that appear in the supplied lines, and
+      say plainly if you are unsure rather than inventing a variation. Speak to
+      the player as "you". Plain text, no markdown, no headings, no greetings.
+      Explain the chess idea simply instead of reciting centipawn numbers.
+      TEXT
+
+    # A slow note endpoint must free the note channel quickly, never hold
+    # it for the five minutes a whole-game comments batch may take.
+    NOTE_READ_TIMEOUT = 25.seconds
+
     # The puzzle hint: the player already knows what they played and
     # what was preferred — they want the why.
     HINT_QUESTION = "I am looking at a position where I had a choice. Explain what the pawn structure, piece activity and king safety say about the position, and what the plan should be — but do not name a specific move."
@@ -154,6 +177,9 @@ module Chessclub
       @turns = [] of ChatMessage
       @arrived = [] of ChatMessage
       @lock = Mutex.new
+      @note_lock = Mutex.new
+      @note_busy = false
+      @notes_arrived = [] of {String, String?}
       @thinking = false
       @fallback_served = Atomic(Bool).new(false)
       @context = context
@@ -363,13 +389,65 @@ module Chessclub
       message
     end
 
+    # -- Stateless move notes (independent of chat) --------------------------
+
+    def note_busy? : Bool
+      @note_lock.synchronize { @note_busy }
+    end
+
+    # Starts one stateless note request, tagged with `key` so the caller
+    # can store the answer under the position it was asked for. Returns
+    # false when a note request is already running. Never touches chat
+    # history, visible messages or the chat's thinking flag — so it can
+    # run alongside user Q&A on the same Coach safely.
+    def request_note(key : String, question : String, context : String,
+                     max_tokens : Int32 = 120, system : String = NOTE_SYSTEM) : Bool
+      started = @note_lock.synchronize do
+        if @note_busy
+          false
+        else
+          @note_busy = true
+          true
+        end
+      end
+      return false unless started
+
+      Fiber::ExecutionContext::Isolated.new("coach-note") do
+        text : String? = nil
+        begin
+          reply = complete([] of ChatMessage, question, context, remember: false,
+            system: system, max_tokens: max_tokens, read_timeout: NOTE_READ_TIMEOUT)
+          text = reply.content.strip
+        rescue
+          text = nil
+        ensure
+          @note_lock.synchronize do
+            @notes_arrived << {key, text}
+            @note_busy = false
+          end
+        end
+      end
+      true
+    end
+
+    # All notes that finished since the last call: {key, text}, where a nil
+    # text means that request failed.
+    def poll_notes : Array({String, String?})
+      @note_lock.synchronize do
+        arrived = @notes_arrived
+        @notes_arrived = [] of {String, String?}
+        arrived
+      end
+    end
+
     # The conversation as the endpoint should see it: the coach's
     # instructions with the position of this moment, then the turns so
     # far, then the new question. Requests that are not part of the
     # conversation (the pre-cooked comments) set `remember` to false.
     private def complete(history : Array(ChatMessage), question : String, context : String,
                          remember : Bool = true, system : String = @system,
-                         max_tokens : Int32? = nil, strict_finish : Bool = false) : ChatMessage
+                         max_tokens : Int32? = nil, strict_finish : Bool = false,
+                         read_timeout : Time::Span = 300.seconds) : ChatMessage
       if @config.provider == "jimmy"
         reply = ask_jimmy(history, question, context, system)
         @turns << reply if remember
@@ -389,9 +467,9 @@ module Chessclub
       # the error through.
       client = HTTP::Client.new(uri)
       client.connect_timeout = 15.seconds
-      # The comments batch asks for a line per move of the whole game:
-      # under pool load that generation can outlast a couple of minutes.
-      client.read_timeout = 300.seconds
+      # The comments batch asks for a line per move of the whole game and
+      # uses the default longer budget; short move notes pass a tighter one.
+      client.read_timeout = read_timeout
       body = if tokens = max_tokens
                mutable = JSON.parse({model: @config.model, messages: turns}.to_json).as_h
                mutable["max_tokens"] = JSON::Any.new(tokens.to_i64)
@@ -419,6 +497,8 @@ module Chessclub
       raise ex
     rescue ex : JSON::ParseException
       raise Error.new("the endpoint did not answer in JSON: #{ex.message}")
+    ensure
+      client.try(&.close)
     end
 
     # Remembers when an answer came from a fallback model rather than
@@ -518,7 +598,11 @@ module Chessclub
         client = HTTP::Client.new(uri)
         client.connect_timeout = 15.seconds
         client.read_timeout = 300.seconds
-        response = client.post(uri.request_target, headers: headers, body: body)
+        response = begin
+          client.post(uri.request_target, headers: headers, body: body)
+        ensure
+          client.close
+        end
         break unless response.status_code == 429
         if attempt < JIMMY_TRIES - 1
           pause = Coach.jimmy_pause(attempt + 1, retry_after(response))

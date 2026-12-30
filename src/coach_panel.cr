@@ -60,6 +60,9 @@ module Chessclub
     # copy-selection button appears while it is set.
     @copy_selection_text : String? = nil
     @chat_buffer : Bytes = Bytes.new(1024)
+    # A question typed while the coach is busy: held here and sent as soon
+    # as the current reply lands, never silently dropped on Enter.
+    @pending_question : String? = nil
     # The game's moves, one per ply, when the screen has a game to jump
     # around in: the coach's text then links every move it names. Empty
     # leaves the text as plain markdown.
@@ -324,37 +327,77 @@ module Chessclub
       end
     end
 
+    def pending_question : String?
+      @pending_question
+    end
+
+    # Accepts a question from the input box. Returns :asked (sent now),
+    # :queued (held for when the current reply lands), :empty or :no_coach
+    # — so the caller knows whether to clear the text buffer.
+    def submit_question(text : String) : Symbol
+      cleaned = text.strip
+      return :empty if cleaned.empty?
+
+      coach = @coach || return :no_coach
+      if coach.thinking?
+        @pending_question = cleaned
+        :queued
+      else
+        coach.ask(cleaned)
+        follow!
+        :asked
+      end
+    end
+
+    def flush_pending_question : Nil
+      text = @pending_question || return
+      coach = @coach || return
+      return if coach.thinking?
+
+      @pending_question = nil
+      coach.ask(text)
+      follow!
+    end
+
     private def draw_input(screen : Cui::Frame, narrow : Bool) : Nil
-      coach = @coach
-      if coach
+      if @coach
+        flush_pending_question
         screen.row(gap: 6) do
           result = screen.text_input("chat-input", @chat_buffer, input_hint, disabled: !locked.nil?, grow: true)
           @input_focused = true if result.focused?
           @input_focused = false if result.blurred?
           clicked = screen.icon_button(Cui::CUI_ICON_SEND, "Send", disabled: !locked.nil?)
-          if (result.submitted? || clicked) && !coach.thinking? && locked.nil?
-            length = @chat_buffer.index(0_u8) || @chat_buffer.size
-            coach.ask(String.new(@chat_buffer[0, length]))
-            @chat_buffer.fill(0_u8)
-            follow!
-          end
+          submit_from_buffer if (result.submitted? || clicked) && locked.nil?
         end
-        unless narrow
-          screen.row(gap: 8, align: 2) do
-            screen.text(note_line.call, nowrap: true, grow: true,
-              color: screen.token_color(LibCui::Token::TextMuted))
-            if screen.text_selection?
-              if screen.icon_button(Cui::CUI_ICON_COPY, Lang.t("Copy selected text"))
-                screen.copy_text_selection
-              end
-            end
-          end
-        end
+        draw_input_note_row(screen) unless narrow
       else
-        screen.row(gap: 6) do
-          screen.text_input("chat-input", @chat_buffer, input_hint, disabled: true, grow: true)
-          screen.icon_button(Cui::CUI_ICON_SEND, "Send (the coach is off)", disabled: true)
+        draw_disabled_input(screen)
+      end
+    end
+
+    private def submit_from_buffer : Nil
+      length = @chat_buffer.index(0_u8) || @chat_buffer.size
+      outcome = submit_question(String.new(@chat_buffer[0, length]))
+      @chat_buffer.fill(0_u8) if outcome.in?(:asked, :queued)
+    end
+
+    private def draw_input_note_row(screen : Cui::Frame) : Nil
+      screen.row(gap: 8, align: 2) do
+        info_text = @pending_question ? Lang.t("Question queued — sending as soon as the coach finishes…") : note_line.call
+        screen.text(info_text, nowrap: true, grow: true,
+          color: screen.token_color(LibCui::Token::TextMuted))
+        if screen.text_selection?
+          if screen.icon_button(Cui::CUI_ICON_COPY, Lang.t("Copy selected text"))
+            screen.copy_text_selection
+          end
         end
+      end
+    end
+
+    private def draw_disabled_input(screen : Cui::Frame) : Nil
+      screen.row(gap: 6) do
+        screen.text_input("chat-input", @chat_buffer, input_hint, disabled: true, grow: true)
+        screen.icon_button(Cui::CUI_ICON_SEND, "Send (the coach is off)", disabled: true)
       end
     end
   end

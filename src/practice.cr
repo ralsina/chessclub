@@ -10,6 +10,8 @@ require "./lang"
 require "./fonts"
 require "./llm"
 require "./coach_panel"
+require "./scoresheet"
+require "./play_through"
 
 module Chessclub
   # The practice game: the player against the engine, on the same board
@@ -31,10 +33,12 @@ module Chessclub
       end
     end
 
+    # How far under its best move, in pawns, the opponent may wander in
+    # legacy non-Elo difficulty mode.
+    WANDER = {Difficulty::Easy => 1.5, Difficulty::Club => 0.5, Difficulty::Full => 0.15}
     # Root candidates the opponent engine rates so lower-Elo policies have
-    # weaker moves available to choose; analysis still uses MultiPV 3.
+    # weaker moves available to choose; analysis and coach evals stay MultiPV 3.
     CANDIDATE_LINES = 6
-    TARGET_ELO_MENU = [500, 800, 1100, 1400, 1700, 2000]
 
     # The engine's answer never lands faster than this, so its move
     # reads as a move and not as a flicker.
@@ -77,7 +81,6 @@ module Chessclub
     @my_side : Side = Side::White
     @difficulty : Difficulty = Difficulty::Club
     # Opponent target Elo (nil = full-strength best move at @depth).
-    @target_elo : Int32? = 1400
     @eval_visible : Bool = true
     # The checkbox edits this in place through a pointer.
     @eval_flag : Bool = true
@@ -127,21 +130,81 @@ module Chessclub
     # it was about.
     @remark_prompt : String? = nil
     @random : Random
+    # Scenario play-through (from Revenge Mode): optional position, goal,
+    # and target opponent strength.
+    @scenario : PlayThrough::Scenario? = nil
+    getter target_elo : Int32? = nil
+    # When true, opponent strength follows calibrated OpponentPolicy
+    # for @target_elo (or full strength for nil); when false, @difficulty rules.
+    @elo_mode : Bool = false
+    @scenario_stopped : Bool = false
+    @scenario_first_move_san : String? = nil
+    @key_move_after_fen : String? = nil
+    @scenario_end_fen : String? = nil
+    @scenario_end_result : String? = nil
+    @scenario_summary : PlayThrough::OutcomeSummary? = nil
+    @scenario_attempt : Int32 = 0
+    # Full-strength coach evaluations cached by FEN and run sequentially on
+    # one engine process, separate from the opponent engine so deep lines
+    # never steer the bot or share its search budget. Results land by FEN so
+    # late evals update summary and notes without clobbering anything.
+    @coach_engine : EngineBase? = nil
+    @active_eval_fen : String? = nil
+    @eval_queue : Array(String) = [] of String
+    @eval_failed : Set(String) = Set(String).new
+    @evaluations : Hash(String, Evaluation) = {} of String => Evaluation
+    # Position-keyed stateless coach notes: keyed by FEN of the position on
+    # screen, so a note that arrives late never replaces a newer position's
+    # balloon text. Chat is used only for user Q&A.
+    @note_inputs : Hash(String, PlayThrough::MoveNoteInput) = {} of String => PlayThrough::MoveNoteInput
+    @move_notes : Hash(String, String) = {} of String => String
+    @note_requested : Set(String) = Set(String).new
+    @note_failed : Set(String) = Set(String).new
+    @wanted_note_fen : String? = nil
+    @last_human_note_fen : String? = nil
+    @wanted_note_since : Time::Instant = Time.instant
+    @notes_enabled : Bool = true
+    @debrief_pending : Bool = false
+
+    SCENARIO_QA_SYSTEM = <<-TEXT
+      You are a chess coach helping a player through a practice position. Answer
+      concretely and simply using the supplied position, moves and evaluations.
+      Only suggest moves listed as engine candidates when suggesting moves; say
+      so plainly when unsure. The player is "you". Keep answers brief (two to four
+      short sentences) unless asked for more detail.
+      TEXT
 
     def initialize(@pieces : PieceSet, @depth : Int32, @engine_preference : String, @user : String,
-                   @coach_config : Coach::Config? = nil, seed : UInt64? = nil)
+                   @coach_config : Coach::Config? = nil, seed : UInt64? = nil,
+                   @scenario : PlayThrough::Scenario? = nil)
       @random = seed ? Random.new(seed) : Random.new
       @mark = PieceMark.new(pieces, Piece.from_fen('N'))
+      if scenario = @scenario
+        @my_side = scenario.side
+        @target_elo = scenario.target_elo
+        @elo_mode = true
+      end
       @game = fresh_game
       @panel = CoachPanel.new(nil)
+      @panel.balloon = -> { note_balloon_entry.as(CoachPanel::Entry) }
       @captured_w = CapturedRow.new(pieces, Side::White)
       @captured_b = CapturedRow.new(pieces, Side::Black)
       if @coach_config
-        @panel.placeholder_title = Lang.t("Your opponent is waiting to speak.")
-        @panel.placeholder_body = Lang.t("It plays the other side — ask why it played what it did, or what it thinks of your position.")
-        @panel.input_hint = Lang.t("Talk to your opponent…")
-        @panel.note_line = -> { Lang.t("The opponent sees the board and the moves.") }
+        if @scenario
+          @panel.placeholder_title = Lang.t("Ask the coach about this position.")
+          @panel.placeholder_body = Lang.t("Your move notes appear in the bubble above. Ask here about any move or plan.")
+          @panel.input_hint = Lang.t("Ask the coach…")
+          @panel.note_line = -> { Lang.t("Notes are for your move; ask questions below anytime.") }
+        else
+          @panel.placeholder_title = Lang.t("Your opponent is waiting to speak.")
+          @panel.placeholder_body = Lang.t("It plays the other side — ask why it played what it did, or what it thinks of your position.")
+          @panel.input_hint = Lang.t("Talk to your opponent…")
+          @panel.note_line = -> { Lang.t("The opponent sees the board and the moves.") }
+        end
         @panel.copy_source = -> { copy_text }
+      end
+      if scenario && @game.position.side_to_move != @my_side
+        start_engine_turn
       end
     end
 
@@ -168,6 +231,7 @@ module Chessclub
       drive_engine(screen)
       poll_openings
       drive_coach
+      poll_scenario_eval(screen)
       # Delays and glides need frames even when nothing else asks.
       update_bar
       screen.request_frames if @thinking || @held || @flight || @bar_pending || @remark_prompt ||
@@ -180,11 +244,14 @@ module Chessclub
 
       browse_keys(screen)
 
-      back || screen.key_pressed?(LibCui::Key::Escape) ? :back : :stay
+      escape = screen.key_pressed?(LibCui::Key::Escape) && !@panel.input_focused?
+      (back || escape) ? :back : :stay
     end
 
     # The arrow keys step back and forth through the played game.
     private def browse_keys(screen : Cui::Frame) : Nil
+      return if @panel.input_focused?
+
       if screen.key_pressed?(LibCui::Key::Left) && @game.ply > 0
         @game.back
         glide_back
@@ -210,6 +277,7 @@ module Chessclub
       @bar_pending = false
       @held = nil
       @held_at = nil
+      release_coach_engine
     end
 
     # The PGN of the played game, once, for the review that follows it.
@@ -248,37 +316,64 @@ module Chessclub
     end
 
     # The opponent's strength, for the games to come.
-    # Default target Elo for a new practice game from the player's own
-    # recent rated-game headers (median rounded to nearest 50, clamped
-    # 500..2000), or nil when no Elo headers are known.
-    def self.typical_user_elo(summaries : Array(Summary), user : String) : Int32?
-      elos = [] of Int32
-      summaries.each do |summary|
-        elo = summary.side_of(user) == :white ? summary.white_elo : summary.black_elo
-        elos << elo if elo && elo >= 100
-      end
-      return if elos.empty?
-
-      elos.sort!
-      median = elos[elos.size // 2]
-      ((median.to_f / 50.0).round.to_i * 50).clamp(500, 2000)
-    end
-
-    getter target_elo : Int32? = 1400
-
-    def target_elo=(@target_elo : Int32?) : Nil
-    end
-
     def difficulty=(@difficulty : Difficulty) : Nil
-      @target_elo = case @difficulty
-                    in .easy? then 800
-                    in .club? then 1400
-                    in .full? then nil
-                    end
+      @elo_mode = false
     end
 
-    # Take the given colour and start over.
+    # Target opponent Elo (nil = full strength). Public seam shared with
+    # the opponent-calibration work: callers only set target_elo.
+    def target_elo=(@target_elo : Int32?) : Nil
+      @elo_mode = true
+    end
+
+    def scenario? : Bool
+      !@scenario.nil?
+    end
+
+    def scenario_summary : PlayThrough::OutcomeSummary?
+      @scenario_summary
+    end
+
+    def scenario_finished? : Bool
+      !@scenario.nil? && (!@over.nil? || @scenario_stopped)
+    end
+
+    # Restart a scenario from its starting FEN, keeping options unchanged.
+    def restart_scenario : Nil
+      return unless @scenario
+
+      new_game
+    end
+
+    def scenario_scoring? : Bool
+      !@active_eval_fen.nil? || !@eval_queue.empty?
+    end
+
+    # Pump the coach evaluation queue, arrived notes and wanted-note
+    # dispatch without needing a screen, so specs drive them directly.
+    def poll_scenario_coach : Nil
+      take_arrived_notes
+      pump_eval_engine
+      maybe_send_scenario_debrief
+      drive_wanted_note
+    end
+
+    # Stop a scenario play-through before natural game end and judge it
+    # from the position on the board (and the key move played).
+    def finish_scenario : Nil
+      return unless @scenario
+      return if scenario_finished?
+
+      release_engine
+      @scenario_stopped = true
+      @remark_prompt = nil
+      capture_scenario_finish
+    end
+
+    # Take the given colour and start over (not in a scenario, whose side is fixed).
     def play_as(side : Side) : Nil
+      return if @scenario
+
       @my_side = side
       new_game
     end
@@ -287,6 +382,13 @@ module Chessclub
     # The game
 
     private def fresh_game : Game
+      if scenario = @scenario
+        game = Game.new(start_fen: scenario.fen)
+        game.headers["White"] = scenario.white_name
+        game.headers["Black"] = scenario.black_name
+        return game
+      end
+
       game = Game.new
       game.headers["White"] = @my_side.white? ? @user : opponent_name
       game.headers["Black"] = @my_side.black? ? @user : opponent_name
@@ -307,17 +409,23 @@ module Chessclub
       @bar_pending = false
       @selected = nil
       @over = nil
+      release_coach_engine
+      reset_note_and_eval_state
+      @review_pgn = nil
+      # A restarted game is a new conversation with the opponent.
+      @coach = nil
+      @panel.coach = nil
       @game = fresh_game
       @openings.try(&.close)
       @openings = nil
       @opening_label = nil
       @eval_bar.show(nil)
-      start_engine_turn if @my_side.black?
+      start_engine_turn
     end
 
     # Whose turn it is to move with the mouse.
     private def my_turn? : Bool
-      !@over && !@held && !@thinking && @game.ply == @game.size &&
+      !@over && !@scenario_stopped && !@held && !@thinking && @game.ply == @game.size &&
         @game.position.side_to_move == @my_side
     end
 
@@ -331,6 +439,7 @@ module Chessclub
           if played_san = @game.play(move)
             glide_last
             @selected = nil
+            track_player_move(played_san)
             check_over
             # Remember at play time whose move this was: later events
             # must never re-decide from a changed side_to_move.
@@ -346,7 +455,7 @@ module Chessclub
     end
 
     def undo : Nil
-      return if @thinking || @held || @over || @game.size < 2
+      return if @thinking || @held || @over || @scenario_stopped || @game.size < 2
 
       # The moves come off for real, from the live end. The undone pair
       # flies back before the game forgets it: afterwards there is no
@@ -355,13 +464,22 @@ module Chessclub
       2.times { @game.back }
       glide_back
       @game.truncate(@game.ply)
+      if @scenario && @game.size.zero?
+        @scenario_first_move_san = nil
+        @key_move_after_fen = nil
+      end
+      @scenario_end_fen = nil
+      @scenario_end_result = nil
+      @scenario_summary = nil
+      @wanted_note_fen = nil
+      @last_human_note_fen = nil
       @selected = nil
       # Any unspoken remark was about a move that just left the board.
       @remark_prompt = nil
     end
 
     def resign : Nil
-      return if @over || (@game.ply.zero? && @my_side.white?)
+      return if @over || @scenario_stopped || (@game.ply.zero? && @my_side.white?)
 
       # The game is over now: an answer the engine is still thinking
       # about, or holding for its delay, is dropped rather than played
@@ -375,21 +493,28 @@ module Chessclub
       @remark_prompt = RESIGN_REMARK_QUESTION
       @game.headers["Result"] = @my_side.white? ? "0-1" : "1-0"
       @game.headers["Termination"] = "#{@user} resigned"
+      capture_scenario_finish if @scenario
     end
 
     # The board's own verdict, at the last move played.
     private def check_over : Nil
       @over = @game.outcome if @game.ply == @game.size
+      capture_scenario_finish if @scenario && @over
     end
 
     # ------------------------------------------------------------------
     # The engine's turns
 
     private def depth_for(engine : EngineBase) : Int32
-      wanted = if elo = @target_elo
-                 OpponentPolicy.profile_for(elo).depth
-               else
-                 @depth
+      if @elo_mode
+        wanted = (elo = @target_elo) ? OpponentPolicy.profile_for(elo).depth : @depth
+        return wanted.clamp(1, engine.max_depth)
+      end
+
+      wanted = case @difficulty
+               in .easy? then 2
+               in .club? then 8
+               in .full? then @depth
                end
       wanted.clamp(1, engine.max_depth)
     end
@@ -523,17 +648,363 @@ module Chessclub
     # The move the opponent plays: one of its good ones, not always the
     # best. Only playable lines count; those within the strength's
     # wander of the best are candidates, the best of them the likeliest.
+    # Opponent's move: calibrated Elo policy in Elo mode, legacy pawn
+    # wander in non-Elo difficulty mode. Opponent engine only — never the
+    # coach evaluation engine.
     private def choose_move(lines : Array(Line)) : Move?
-      if elo = @target_elo
-        return OpponentPolicy.choose(@game.position, lines, OpponentPolicy.profile_for(elo), @random)
+      if @elo_mode
+        if elo = @target_elo
+          return OpponentPolicy.choose(@game.position, lines, OpponentPolicy.profile_for(elo), @random)
+        end
+        return best_playable_move(lines)
       end
 
+      choose_wander(lines)
+    end
+
+    private def best_playable_move(lines : Array(Line)) : Move?
+      side = @game.position.side_to_move
+      best : Tuple(Move, Float64)? = nil
       lines.each do |line|
         if move = @game.position.from_uci(line.move)
-          return move
+          value = line.score.for(side).pawns
+          if current = best
+            best = {move, value} if value > current[1]
+          else
+            best = {move, value}
+          end
         end
       end
-      nil
+      best.try(&.[0])
+    end
+
+    private def choose_wander(lines : Array(Line)) : Move?
+      side = opponent_side
+      playable = lines.select { |line| @game.position.from_uci(line.move) }
+      return playable.first?.try { |line| @game.position.from_uci(line.move) } if playable.size < 2
+
+      best = playable.max_of(&.score.for(side).pawns)
+      candidates = playable.select do |line|
+        best - line.score.for(side).pawns <= WANDER[@difficulty]
+      end
+      candidates = [playable.first] if candidates.empty?
+      roll = @random.rand * (1..candidates.size).sum { |rank| 1.0 / rank }
+      candidates.each_with_index do |line, index|
+        roll -= 1.0 / (index + 1)
+        return @game.position.from_uci(line.move) if roll <= 0
+      end
+      @game.position.from_uci(candidates.last.move)
+    end
+
+    # ------------------------------------------------------------------
+    # Coach evaluations and position-keyed notes
+
+    private def reset_note_and_eval_state : Nil
+      @scenario_stopped = false
+      @scenario_first_move_san = nil
+      @key_move_after_fen = nil
+      @scenario_end_fen = nil
+      @scenario_end_result = nil
+      @scenario_summary = nil
+      @scenario_attempt += 1
+      @active_eval_fen = nil
+      @eval_queue.clear
+      @eval_failed.clear
+      @evaluations.clear
+      @note_inputs.clear
+      @move_notes.clear
+      @note_requested.clear
+      @note_failed.clear
+      @wanted_note_fen = nil
+      @last_human_note_fen = nil
+      @debrief_pending = false
+    end
+
+    private def track_player_move(played_san : String) : Nil
+      after_fen = @game.position.fen
+      before_fen = position_fen_at(@game.size - 1)
+      mover = @my_side
+      label = move_label_for(@game.size, mover)
+      @note_inputs[after_fen] = PlayThrough::MoveNoteInput.new(after_fen, before_fen, label, played_san, mover)
+      @wanted_note_fen = after_fen
+      @last_human_note_fen = after_fen
+      @wanted_note_since = Time.instant
+      prioritize_eval(before_fen)
+      prioritize_eval(after_fen)
+      trim_eval_queue
+
+      if scenario = @scenario
+        if @scenario_first_move_san.nil?
+          @scenario_first_move_san = played_san
+          @key_move_after_fen = after_fen if scenario.key_move_mode
+        end
+        recompute_scenario_summary if scenario_finished?
+      end
+    end
+
+    private def position_fen_at(ply : Int32) : String
+      saved_ply = @game.ply
+      @game.goto(ply)
+      begin
+        @game.position.fen
+      ensure
+        @game.goto(saved_ply)
+      end
+    end
+
+    private def move_label_for(ply : Int32, mover : Side) : String
+      number = Scoresheet.fullmove_number(@game.white_moves_first?, @game.start_fen, ply)
+      mover.white? ? "#{number}." : "#{number}..."
+    end
+
+    private def enqueue_eval(fen : String) : Nil
+      return if @evaluations.has_key?(fen) || @eval_failed.includes?(fen)
+      return if @active_eval_fen == fen || @eval_queue.includes?(fen)
+
+      @eval_queue << fen
+    end
+
+    private def prioritize_eval(fen : String?) : Nil
+      return unless fen
+      return if @evaluations.has_key?(fen) || @eval_failed.includes?(fen)
+
+      @eval_queue.delete(fen)
+      @eval_queue.unshift(fen) unless @active_eval_fen == fen
+    end
+
+    private def trim_eval_queue : Nil
+      while @eval_queue.size > 8
+        @eval_queue.pop
+      end
+    end
+
+    private def player_pawns_at(fen : String?) : Float64?
+      return unless fen
+
+      @evaluations[fen]?.try(&.score.for(@my_side).pawns)
+    end
+
+    private def capture_scenario_finish : Nil
+      scenario = @scenario || return
+      return unless scenario_finished?
+      return if @scenario_end_fen
+
+      saved_ply = @game.ply
+      @game.goto(@game.size)
+      begin
+        result = PlayThrough.pgn_result_for(@game)
+        fen = @game.position.fen
+      ensure
+        @game.goto(saved_ply)
+      end
+      @scenario_end_result = result
+      @scenario_end_fen = fen
+      # Finish-position and key-move evals jump the queue so numbers land
+      # after one or two quick searches, never behind old moves.
+      enqueue_eval(scenario.fen)
+      prioritize_eval(fen)
+      prioritize_eval(@key_move_after_fen)
+      prioritize_eval(fen)
+      recompute_scenario_summary
+      @debrief_pending = true
+    end
+
+    private def pump_eval_engine : Nil
+      if active_fen = @active_eval_fen
+        engine = @coach_engine || return
+        begin
+          if evaluation = engine.poll
+            @evaluations[active_fen] = evaluation
+            @active_eval_fen = nil
+            recompute_scenario_summary
+          end
+        rescue Engine::Error
+          @eval_failed << active_fen
+          @active_eval_fen = nil
+          release_coach_engine
+        end
+        return
+      end
+
+      start_next_queued_eval
+    end
+
+    private def start_next_queued_eval : Nil
+      @eval_queue.reject! { |fen| @evaluations.has_key?(fen) || @eval_failed.includes?(fen) }
+      fen = @eval_queue.shift? || return
+
+      engine = @coach_engine
+      unless engine
+        begin
+          engine = EngineBase.build(@engine_preference)
+          @coach_engine = engine
+        rescue Engine::Error
+          @eval_failed << fen
+          @eval_queue.clear
+          return
+        end
+      end
+
+      begin
+        engine.new_game
+        engine.evaluate(fen, @depth.clamp(6, engine.max_depth))
+        @active_eval_fen = fen
+      rescue Engine::Error
+        @eval_failed << fen
+        @active_eval_fen = nil
+        release_coach_engine
+      end
+    end
+
+    private def take_arrived_notes : Nil
+      coach = @coach || return
+      coach.poll_notes.each do |entry|
+        key = entry[0]
+        text = entry[1]
+        if text && !text.empty?
+          @move_notes[key] = text
+        else
+          @note_failed << key
+        end
+      end
+    end
+
+    private def drive_wanted_note : Nil
+      return unless @notes_enabled
+      coach = ensure_coach || return
+      fen = @wanted_note_fen || return
+      return if @move_notes.has_key?(fen) || @note_requested.includes?(fen) || @note_failed.includes?(fen)
+      return if coach.note_busy?
+
+      input = @note_inputs[fen]? || return
+      return unless PlayThrough.note_ready?(@evaluations, fen, @wanted_note_since, Time.instant)
+
+      context = PlayThrough.note_context(input, @evaluations, @scenario)
+      if coach.request_note(fen, PlayThrough::MOVE_NOTE_QUESTION, context)
+        @note_requested << fen
+      end
+    end
+
+    private def debrief_note_key : String
+      "scenario-debrief-#{@scenario_attempt}"
+    end
+
+    private def maybe_send_scenario_debrief : Nil
+      return unless @debrief_pending && @notes_enabled
+      scenario = @scenario || return
+      key = debrief_note_key
+      return if @note_requested.includes?(key) || @move_notes.has_key?(key)
+
+      coach = ensure_coach || return
+      return if coach.note_busy? || !end_eval_ready_or_failed?
+
+      recompute_scenario_summary
+      summary = @scenario_summary || return
+      context = PlayThrough.debrief_context(scenario, summary)
+      if coach.request_note(key, PlayThrough::SCENARIO_DEBRIEF_QUESTION, context, 150)
+        @note_requested << key
+        @debrief_pending = false
+      end
+    end
+
+    # Debrief waits for the end-position eval (so quoted numbers are real),
+    # or goes ahead without numbers when local eval failed and never will.
+    private def end_eval_ready_or_failed? : Bool
+      end_fen = @scenario_end_fen || return true
+      @evaluations.has_key?(end_fen) || @eval_failed.includes?(end_fen)
+    end
+
+    private def poll_scenario_eval(screen : Cui::Frame) : Nil
+      screen.request_frames if @coach_engine || !@eval_queue.empty? || @coach.try(&.note_busy?)
+      poll_scenario_coach
+    end
+
+    private def release_coach_engine : Nil
+      @coach_engine.try(&.close)
+      @coach_engine = nil
+      @active_eval_fen = nil
+    end
+
+    private def recompute_scenario_summary : Nil
+      scenario = @scenario || return
+      return unless scenario_finished?
+
+      result = @scenario_end_result || PlayThrough.pgn_result_for(@game)
+      baseline = player_pawns_at(scenario.fen) || scenario.baseline_pawns
+      @scenario_summary = PlayThrough.evaluate(scenario, @scenario_first_move_san,
+        player_pawns_at(@key_move_after_fen), result, player_pawns_at(@scenario_end_fen), baseline)
+    end
+
+    private def note_balloon_entry : CoachPanel::Entry
+      if scenario_finished? && (summary = @scenario_summary)
+        return {scenario_balloon_text(summary), false}
+      end
+
+      # At the live end of play (thinking about your next move), keep your
+      # latest human move's note on screen even after the bot has answered.
+      # While browsing earlier positions, show the note for the position
+      # under the cursor if there is one.
+      target_fen = cursor_note_target_fen
+      if target_fen && (note = @move_notes[target_fen]?)
+        return {note, false}
+      end
+
+      text = local_balloon_text_for_target(target_fen)
+      if target_fen && coach_note_pending_for?(target_fen)
+        text = "#{text}\n#{Lang.t("reading the game…")}"
+      end
+      {text, false}
+    end
+
+    private def cursor_note_target_fen : String?
+      cursor_fen = board_state.position.fen
+      if @game.ply < @game.size
+        return cursor_fen if @note_inputs.has_key?(cursor_fen) || @move_notes.has_key?(cursor_fen)
+        return
+      end
+
+      # Live end: prefer the position right after your move if it is on the
+      # board, otherwise your latest human move's position.
+      return cursor_fen if @note_inputs.has_key?(cursor_fen)
+      @last_human_note_fen
+    end
+
+    private def local_balloon_text_for_target(target_fen : String?) : String
+      unless target_fen
+        if @game.ply.zero?
+          if scenario = @scenario
+            return scenario.goal.label(scenario.baseline_pawns)
+          end
+          return Lang.t("Play your move — coach notes appear here as you play.")
+        end
+        return Lang.t("Move %{n} of %{m}", n: board_state.move_number, m: board_state.move_total)
+      end
+
+      if input = @note_inputs[target_fen]?
+        return PlayThrough.local_move_line(input.san, player_pawns_at(target_fen))
+      end
+      if pawns = player_pawns_at(target_fen)
+        return Lang.t("Score for you: %{eval}", eval: PlayThrough.format_pawns(pawns))
+      end
+      Lang.t("Move %{n} of %{m}", n: board_state.move_number, m: board_state.move_total)
+    end
+
+    private def scenario_balloon_text(summary : PlayThrough::OutcomeSummary) : String
+      parts = [summary.lines.join("\n")]
+      key = debrief_note_key
+      if debrief = @move_notes[key]?
+        parts << debrief
+      elsif @notes_enabled && !@note_failed.includes?(key) && @coach_config
+        parts << Lang.t("reading the game…")
+      end
+      parts.join("\n\n")
+    end
+
+    private def coach_note_pending_for?(fen : String) : Bool
+      return false unless @coach_config && @notes_enabled
+      return false if @note_failed.includes?(fen) || @move_notes.has_key?(fen)
+
+      @note_requested.includes?(fen) || @wanted_note_fen == fen
     end
 
     # ------------------------------------------------------------------
@@ -542,7 +1013,7 @@ module Chessclub
     # What the opponent knows of the game right now: whose side is
     # whose, the moves, and which one was just played.
     def opponent_context : String
-      moves = @game.moves.first(@game.size)
+      moves = @game.moves.first(@game.ply)
       listing = moves.each_slice(2).with_index(1).map do |pair, number|
         "#{number}. #{pair.join(" ")}"
       end.join("  ")
@@ -558,6 +1029,9 @@ module Chessclub
           io << "Just played: #{last_move_description}\n"
           io << "It is now #{@game.position.side_to_move == @my_side ? "the human's" : "your"} turn. "
           io << "Say nothing about what you are about to play, and never name a move of yours that is not in the list.\n"
+        end
+        if @game.start_fen != Position::START
+          io << "Play-through from a custom starting position; move numbers follow its starting FEN, and only moves after that start are listed.\n"
         end
         io << "Position (FEN): #{@game.position.fen}\n"
         # The opponent's own plies: the first, third, ... when it is
@@ -583,33 +1057,56 @@ module Chessclub
       san = @game.moves[@game.size - 1]?
       return "an unknown move" unless san
 
-      number = (@game.size + 1) // 2
+      number = Scoresheet.fullmove_number(@game.white_moves_first?, @game.start_fen, @game.size)
       side = @game.position.side_to_move.opposite
       whose = side == @my_side ? "the human's move" : "your move"
       "#{whose} #{number}.#{side.white? ? "" : ".."}#{san}"
     end
 
-    # The opponent's word on the game, and the player's questions.
+    # The coach's chat: only the player's own questions go here now. Move
+    # notes go to the balloon through the separate stateless note channel,
+    # so banter and auto-notes never block or grow chat history.
     private def drive_coach : Nil
-      config = @coach_config
-      return unless config
-
-      unless @coach
-        @coach = Coach.new(config, system: OPPONENT_SYSTEM) { opponent_context }
-        @panel.coach = @coach
-      end
-      coach = @coach || return
+      coach = ensure_coach || return
       if coach.poll
         @panel.follow!
       end
-      # One voice: while it is still talking, later moves queue up by
-      # replacing the unspoken remark (the latest prompt is exact).
-      if prompt = @remark_prompt
-        unless coach.thinking?
-          @remark_prompt = nil
-          coach.seed(prompt, opponent_context)
-        end
+    end
+
+    private def ensure_coach : Coach?
+      config = @coach_config || return
+      unless @coach
+        system = @scenario ? SCENARIO_QA_SYSTEM : OPPONENT_SYSTEM
+        created = Coach.new(config, system: system) { coach_qa_context }
+        @coach = created
+        @panel.coach = created
       end
+      @coach
+    end
+
+    private def coach_qa_context : String
+      base = @scenario ? scenario_qa_context : opponent_context
+      if evaluation = @evaluations[@game.position.fen]?
+        score = evaluation.score.for(@my_side).pawns
+        "#{base}\nPosition score for the human now (engine): #{PlayThrough.format_pawns(score)} pawns.\n"
+      else
+        base
+      end
+    end
+
+    private def scenario_qa_context : String
+      moves = @game.moves.first(@game.ply)
+      listing = moves.each_slice(2).map(&.join(" ")).join("  ")
+      lines = [
+        "Scenario play-through. The player (you) plays #{@my_side.white? ? "White" : "Black"} and is asking the coach.",
+        "Move numbers follow the starting FEN; moves played so far after the start: #{listing}",
+        "Position currently on the player's board (FEN): #{board_state.position.fen}",
+      ]
+      if scenario = @scenario
+        lines << "Scenario goal: #{scenario.goal.label(scenario.baseline_pawns)}"
+        lines << "In the original game at the start of this scenario the player played #{scenario.original_san}."
+      end
+      lines.join("\n")
     end
 
     # Everything the opponent said, for the copy dialog.
@@ -640,6 +1137,8 @@ module Chessclub
         moves_h = (available - 24 - 110).clamp(120, MOVES_HEIGHT).to_i
       end
 
+      moves_h = (moves_h - 110).clamp(90, MOVES_HEIGHT) if @scenario
+
       screen.column(pad: 20, gap: 16) do
         screen.row(gap: 16) do
           draw_board_card(screen, board)
@@ -666,7 +1165,8 @@ module Chessclub
       return if @followed_ply == @game.ply
 
       @followed_ply = @game.ply
-      top = (@game.ply // 2) * ROW_HEIGHT
+      rows = Scoresheet.rows(@game, @game.size)
+      top = Scoresheet.row_index_for_ply(rows, @game.ply) * ROW_HEIGHT
       bottom = top + ROW_HEIGHT * ROWS_IN_VIEW - height
       screen.scroll_to("practice-moves", {top, bottom, 0.0}.max)
     end
@@ -776,9 +1276,16 @@ module Chessclub
     end
 
     private def draw_status(screen : Cui::Frame) : Nil
+      if scenario = @scenario
+        draw_scenario_panel(screen, scenario)
+      end
       if over = @over
         screen.text(Lang.outcome(over), font: LibCui::Font::Mono)
-        @review_pgn = to_pgn if screen.button(Lang.t("Review this game"), variant: LibCui::ButtonVariant::Primary)
+        if @scenario.nil?
+          @review_pgn = to_pgn if screen.button(Lang.t("Review this game"), variant: LibCui::ButtonVariant::Primary)
+        end
+      elsif @scenario_stopped
+        screen.text(Lang.t("Play-through ended"), font: LibCui::Font::Mono)
       elsif waiting?
         screen.row(gap: 8) do
           screen.spinner(12)
@@ -808,35 +1315,58 @@ module Chessclub
       end
     end
 
+    LABEL_CELL_WIDTH =  40
+    MOVE_CELL_WIDTH  = 104
+
     private def draw_moves(screen : Cui::Frame, height : Int32 = MOVES_HEIGHT) : Nil
       screen.card(pad: 12) do
         @moves_height = height
         screen.scroll(id: "practice-moves", height: height) do
           screen.column(gap: 0) do
+            screen.row(gap: 8) do
+              fixed_text_cell(screen, "#", LABEL_CELL_WIDTH)
+              fixed_text_cell(screen, Lang.t("White"), MOVE_CELL_WIDTH)
+              fixed_text_cell(screen, Lang.t("Black"), MOVE_CELL_WIDTH)
+            end
             # The whole played game, with the cursor on it: a clicked
             # move goes there — past moves are browsed, not undone.
-            @game.moves.each_slice(2).with_index(1) do |pair, number|
+            # Rows come from Scoresheet so custom FEN starts keep their
+            # real fullmove numbers and White/Black columns.
+            Scoresheet.rows(@game, @game.size).each_with_index do |row, row_index|
               screen.row(gap: 8, height: ROW_HEIGHT,
-                background_color: number.odd? ? CLEAR : ROW_TINT) do
-                screen.text("#{number}.", font: LibCui::Font::Mono, nowrap: true,
-                  color: screen.token_color(LibCui::Token::TextMuted))
-                {% for offset in [0, 1] %}
-                  ply = (number - 1) * 2 + {{ offset }} + 1
-                  if ply <= @game.size
-                    variant = ply == @game.ply ? LibCui::ButtonVariant::Primary : LibCui::ButtonVariant::Ghost
-                    # CUI knows a button by its text: the ply rides after "###".
-                    if screen.button("#{pair[{{ offset }}]?}###practice-#{ply}", variant: variant)
-                      browsing = @game.ply < @game.size
-                      @game.goto(ply)
-                      unless browsing
-                        glide_last if ply < @game.size
-                        glide_back if ply == @game.size
-                      end
-                    end
-                  end
-                {% end %}
+                background_color: row_index.odd? ? CLEAR : ROW_TINT) do
+                screen.fixed_box(LibCui::Dir::Row, LABEL_CELL_WIDTH, gap: 0) do
+                  screen.text(row.label, font: LibCui::Font::Mono, nowrap: true,
+                    color: screen.token_color(LibCui::Token::TextMuted))
+                end
+                draw_move_cell(screen, row.white_ply)
+                draw_move_cell(screen, row.black_ply)
               end
             end
+          end
+        end
+      end
+    end
+
+    private def fixed_text_cell(screen : Cui::Frame, text : String, width : Int32) : Nil
+      screen.fixed_box(LibCui::Dir::Row, width, gap: 0) do
+        screen.text(text, font: LibCui::Font::Mono, size: 12, nowrap: true,
+          color: screen.token_color(LibCui::Token::TextMuted))
+      end
+    end
+
+    private def draw_move_cell(screen : Cui::Frame, ply : Int32?) : Nil
+      screen.fixed_box(LibCui::Dir::Row, MOVE_CELL_WIDTH, gap: 0) do
+        move_ply = ply || return
+        san = @game.moves[move_ply - 1]? || return
+        variant = move_ply == @game.ply ? LibCui::ButtonVariant::Primary : LibCui::ButtonVariant::Ghost
+        # CUI knows a button by its text: the ply rides after "###".
+        if screen.button("#{san}###practice-#{move_ply}", variant: variant)
+          browsing = @game.ply < @game.size
+          @game.goto(move_ply)
+          unless browsing
+            glide_last if move_ply < @game.size
+            glide_back if move_ply == @game.size
           end
         end
       end
@@ -855,36 +1385,65 @@ module Chessclub
         undo if screen.button(Lang.t("Undo"), disabled: !undo_allowed?)
         resign if screen.button(Lang.t("Resign"), disabled: !resign_allowed?)
       end
+      if @scenario
+        draw_scenario_rows(screen)
+      else
+        draw_regular_rows(screen)
+      end
+      draw_toggles(screen)
+    end
+
+    private def draw_scenario_rows(screen : Cui::Frame) : Nil
+      screen.row(gap: 8) do
+        restart_scenario if screen.button(Lang.t("Restart position"))
+        pick_target_elo(screen)
+      end
+    end
+
+    private def draw_regular_rows(screen : Cui::Frame) : Nil
       screen.row(gap: 8) do
         new_game if screen.button(Lang.t("New game"))
         pick_difficulty(screen)
         pick_colour(screen)
       end
+    end
+
+    private def draw_toggles(screen : Cui::Frame) : Nil
       # A checkbox node from the C layer crashes here; a state-shown
       # button says the same thing and never does.
       @eval_visible = !@eval_visible if screen.button(@eval_label,
                                           variant: @eval_visible ? LibCui::ButtonVariant::Primary : LibCui::ButtonVariant::Ghost)
+      return unless @scenario
+
+      label = @notes_enabled ? Lang.t("Coach notes: on") : Lang.t("Coach notes: off")
+      if screen.button(label, variant: @notes_enabled ? LibCui::ButtonVariant::Secondary : LibCui::ButtonVariant::Ghost)
+        @notes_enabled = !@notes_enabled
+      end
     end
 
     # Undo is offered when the game is under way and the engine is not
     # holding a move that would land on the board after it.
     private def undo_allowed? : Bool
-      !@thinking && @held.nil? && @over.nil? && @game.size >= 2
+      !@thinking && @held.nil? && @over.nil? && !@scenario_stopped && @game.size >= 2
     end
 
     # Resigning is offered once the game has begun: with White there is
     # nothing to resign to before the first move.
     private def resign_allowed? : Bool
-      @over.nil? && !(@game.ply.zero? && @my_side.white?)
+      @over.nil? && !@scenario_stopped && !(@game.ply.zero? && @my_side.white?)
     end
 
     private def pick_difficulty(screen : Cui::Frame) : Nil
-      title = (elo = @target_elo) ? "~#{elo} Elo " : "#{Lang.t("Full strength")} "
+      title = if @elo_mode && (elo = @target_elo)
+                "~#{elo} Elo "
+              else
+                "#{Lang.t("Full strength")} "
+              end
       screen.menu(title) do
-        TARGET_ELO_MENU.each do |target|
-          self.target_elo = target if screen.menu_item("~#{target} Elo", checked: @target_elo == target)
+        PlayThrough::PRACTICE_ELO_MENU.each do |target|
+          self.target_elo = target if screen.menu_item("~#{target} Elo", checked: @elo_mode && @target_elo == target)
         end
-        if screen.menu_item(Lang.t("Full strength"), checked: @target_elo.nil?)
+        if screen.menu_item(Lang.t("Full strength"), checked: @elo_mode && @target_elo.nil?)
           self.target_elo = nil
         end
       end
@@ -903,39 +1462,52 @@ module Chessclub
       end
     end
 
-    # ------------------------------------------------------------------
-    # The game as PGN, for the review that follows it
-
-    # The result the board's verdict implies, when the headers never
-    # recorded one.
-    private def derived_result : String
-      outcome = @over || @game.outcome || return "*"
-
-      if outcome.downcase.starts_with?("white")
-        "1-0"
-      elsif outcome.downcase.starts_with?("black")
-        "0-1"
-      else
-        "1/2-1/2"
+    private def pick_target_elo(screen : Cui::Frame) : Nil
+      current = @target_elo ? "~#{@target_elo}" : Lang.t("Full strength")
+      screen.menu("#{current} ") do
+        PlayThrough::PRACTICE_ELO_MENU.each do |elo|
+          if screen.menu_item("~#{elo}", checked: @elo_mode && @target_elo == elo)
+            self.target_elo = elo
+          end
+        end
+        if screen.menu_item(Lang.t("Full strength"), checked: @elo_mode && @target_elo.nil?)
+          self.target_elo = nil
+        end
       end
     end
 
-    def to_pgn : String
-      String.build do |io|
-        {"White", "Black", "Result", "Termination"}.each do |key|
-          next unless value = @game.headers[key]?
-
-          io << %([#{key} "#{value}"]\n)
+    private def draw_scenario_panel(screen : Cui::Frame, scenario : PlayThrough::Scenario) : Nil
+      screen.card(pad: 10, gap: 6) do
+        screen.text(scenario.goal.label(scenario.baseline_pawns), size: 12)
+        strength = scenario.target_elo ? "~#{scenario.target_elo}" : Lang.t("Full strength")
+        screen.text(Lang.t("Opponent target: %{strength}", strength: strength), size: 12,
+          color: screen.token_color(LibCui::Token::TextSecondary))
+        screen.text(Lang.t("In the game you played %{san}.", san: scenario.original_san), size: 12,
+          color: screen.token_color(LibCui::Token::TextSecondary))
+        screen.row(gap: 6, wrap: true) do
+          unless scenario_finished?
+            if screen.button(Lang.t("End & score"), disabled: @scenario_first_move_san.nil?)
+              finish_scenario
+            end
+          end
+          if @game.moves.present?
+            if screen.button(Lang.t("Review this game"), variant: LibCui::ButtonVariant::Primary)
+              @review_pgn = to_pgn
+            end
+          end
         end
-        io << %([TimeControl "-"]\n)
-        io << "\n"
-        @game.moves.first(@game.ply).each_slice(2).with_index(1) do |pair, number|
-          io << "#{number}. #{pair[0]}"
-          io << " #{pair[1]}" if pair.size > 1
-          io << ' '
+        if PlayThrough.conversion_offer?(scenario, @game.size, player_pawns_at(@game.position.fen))
+          screen.text(Lang.t("Comfortably ahead — you can end and score this now."), size: 12,
+            color: screen.token_color(LibCui::Token::TextSecondary))
         end
-        io << (@game.headers["Result"]? || derived_result)
       end
+    end
+
+    # ------------------------------------------------------------------
+    # The game as PGN, for the review that follows it
+
+    def to_pgn : String
+      PlayThrough.pgn(@game)
     end
   end
 end

@@ -63,6 +63,17 @@ one window. The layout follows the window, from wide to tall-and-narrow:
   reviews into drills: a position where you blundered, and you must
   find the better move. Anything within half a pawn of the engine's
   choice solves it; a mark, then the coach, when you are stuck.
+  **Play through…** turns a puzzle into a practice game from that
+  position: replay from before your mistake, or fight back from after
+  it, against an opponent whose target Elo defaults to the real
+  opponent's rating from the game (or your typical rating when a header
+  has none), with calibrated Elo-policy presets or full strength on offer. A goal
+  (Convert, Outplay or Fight back — a draw counts for Fight back) comes
+  from the position's baseline score; **End & score** finishes early to
+  score both your key first move (same half-pawn tolerance) and the
+  position, with a local summary at once and a short coach debrief when
+  it lands. Redeeming a play-through marks the puzzle solved; **Back**
+  returns to the same puzzle, and **Review this game** opens full review.
 - **Practice games** — the **Practice** button on the games list starts
   a game against the engine: pick your colour and an opponent target
   strength (`~500` to `~2000` Elo or **Full strength**; it defaults to
@@ -76,9 +87,13 @@ one window. The layout follows the window, from wide to tall-and-narrow:
   Ratings are approximate target Elo on that calibration scale, not a
   promise of chess.com or FIDE rating equivalence. When the game ends, the same
   coach review — with all its grading and comments — takes it from
-  there. With a coach endpoint configured, the opponent talks: it has a
-  remark after every move — yours and its own — and you can type to it
-  mid-game, as at a club, to ask why it played what it did.
+  there. With a coach endpoint configured, short stateless coach notes
+  on your moves appear in the coach's balloon above chat: local
+  feedback and a Stockfish score show right away, and each note is
+  cached by position FEN so a slow note never overwrites a newer
+  position's balloon. The chat below is only for your questions — auto
+  notes never occupy its queue or its history, and a question sent
+  while an answer is still arriving is queued and sent next.
 - **Trends over your last games** — the **Trends** button on the games
   list judges your last 5, 10 or 20 games (all classes or one) with the
   same engine and cache as a single review, and shows what they add up

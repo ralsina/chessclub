@@ -7,6 +7,7 @@ require "./cache"
 require "./trends"
 require "./llm"
 require "./coach_panel"
+require "./play_through"
 require "./lang"
 require "./fonts"
 
@@ -106,6 +107,18 @@ module Chessclub
     @review_game : Game? = nil
     @mark : PieceMark
     @last_note : String? = nil
+    # Play-through launcher (options dialog, one-shot scenario handoff, and
+    # the result note shown back on the puzzle once it returns).
+    @play_through_open : Bool = false
+    @play_through_starts : Array(PlayThrough::StartPoint) = [PlayThrough::StartPoint::Before]
+    @play_through_starts_labels : Array(String) = [] of String
+    @play_through_start_index : Int32 = 0
+    @play_through_strengths : Array(PlayThrough::StrengthOption) = [] of PlayThrough::StrengthOption
+    @play_through_strength_index : Int32 = 0
+    @scenario_request : PlayThrough::Scenario? = nil
+    @play_through_index : Int32 = -1
+    @play_through_note : String? = nil
+    @play_through_note_index : Int32 = -1
 
     # While there is nothing to solve, the cache is looked at again this
     # often: the background warm-up may still be judging the games.
@@ -164,9 +177,11 @@ module Chessclub
           @panel.draw(screen, COLUMN_WIDTH, COACH_HEIGHT, false) if @coach
         end
       end
+      draw_play_through_dialog(screen)
       @panel.draw_copy_dialog(screen)
 
-      back || screen.key_pressed?(LibCui::Key::Escape) ? :back : :stay
+      escape = screen.key_pressed?(LibCui::Key::Escape) && !@play_through_open
+      (back || escape) ? :back : :stay
     end
 
     # The games' verdicts may have arrived since the screen opened — the
@@ -208,6 +223,69 @@ module Chessclub
       asked = @review_game
       @review_game = nil
       asked
+    end
+
+    # One-shot scenario request for Shell to launch in Practice, keeping
+    # this puzzles screen underneath so Back returns here.
+    def take_scenario_request : PlayThrough::Scenario?
+      asked = @scenario_request
+      @scenario_request = nil
+      asked
+    end
+
+    def open_play_through_options : Nil
+      current = puzzle || return
+      real_elo = PlayThrough.opponent_elo_for(current.game.headers, current.side)
+      typical_elo = PlayThrough.typical_user_elo(@summaries, @user)
+      @play_through_strengths = PlayThrough.strength_options(real_elo, typical_elo)
+      @play_through_strength_index = PlayThrough.default_strength_index(@play_through_strengths, real_elo, typical_elo)
+      starts = [PlayThrough::StartPoint::Before] of PlayThrough::StartPoint
+      starts << PlayThrough::StartPoint::After if PlayThrough.after_mistake_fen(current.fen, current.played_san)
+      @play_through_starts = starts
+      @play_through_starts_labels = starts.map(&.label)
+      @play_through_start_index = 0
+      @play_through_open = true
+    end
+
+    # Build the scenario for the current puzzle from chosen options
+    # (headless-friendly so specs exercise the exact dialog bridge).
+    def build_scenario_for(start_point : PlayThrough::StartPoint, strength : PlayThrough::StrengthOption) : PlayThrough::Scenario?
+      current = puzzle || return
+      after_fen = PlayThrough.after_mistake_fen(current.fen, current.played_san)
+      baseline = current.verdicts[current.ply - 1]?.try(&.score.for(current.side).pawns)
+      after_pawns = current.verdicts[current.ply]?.try(&.score.for(current.side).pawns)
+      white_name = current.side.white? ? @user : current.opponent
+      black_name = current.side.black? ? @user : current.opponent
+      source = PlayThrough::Source.new(current.fen, after_fen, current.side, baseline, after_pawns,
+        current.played_san, current.label.label_name, white_name, black_name,
+        PlayThrough.opponent_elo_for(current.game.headers, current.side),
+        PlayThrough.typical_user_elo(@summaries, @user))
+      PlayThrough.build_scenario(source, start_point, strength)
+    end
+
+    def request_play_through(start_point : PlayThrough::StartPoint, strength : PlayThrough::StrengthOption) : Bool
+      scenario = build_scenario_for(start_point, strength)
+      return false unless scenario
+
+      @play_through_index = @index
+      @scenario_request = scenario
+      @play_through_open = false
+      true
+    end
+
+    # Receive how a launched play-through went (idempotent, called both
+    # live while it runs and on return). Redeeming also solves the puzzle.
+    def note_play_through_summary(summary : PlayThrough::OutcomeSummary?) : Nil
+      return unless summary
+      return unless (0...@solved.size).covers?(@play_through_index)
+
+      @play_through_note_index = @play_through_index
+      @play_through_note = if summary.redeemed
+                             @solved[@play_through_index] = true
+                             Lang.t("Play-through: redeemed!")
+                           else
+                             Lang.t("Play-through: tried, not redeemed yet")
+                           end
     end
 
     private def puzzle : Puzzles::Puzzle?
@@ -436,6 +514,9 @@ module Chessclub
       if note = @last_note
         screen.text(note, color: screen.token_color(LibCui::Token::TextSecondary))
       end
+      if @play_through_note_index == @index && (pt_note = @play_through_note)
+        screen.text(pt_note, size: 12, color: screen.token_color(LibCui::Token::TextSecondary))
+      end
       screen.text(Lang.t("solved %{k} of %{m}", k: @solved.count { |done| done }, m: @puzzles.size),
         size: 12, color: screen.token_color(LibCui::Token::TextMuted))
     end
@@ -454,6 +535,49 @@ module Chessclub
       screen.row(gap: 8) do
         reveal if screen.button(Lang.t("Skip"), disabled: @puzzles.empty?)
         @review_game = puzzle.try(&.game) if screen.button(Lang.t("Review this game"), disabled: @puzzles.empty?)
+      end
+      screen.row(gap: 8) do
+        open_play_through_options if screen.button(Lang.t("Play through…"), variant: LibCui::ButtonVariant::Primary, disabled: @puzzles.empty?)
+      end
+    end
+
+    private def draw_play_through_dialog(screen : Cui::Frame) : Nil
+      return unless @play_through_open
+
+      current = puzzle
+      unless current
+        @play_through_open = false
+        return
+      end
+      real_elo = PlayThrough.opponent_elo_for(current.game.headers, current.side)
+      typical_elo = PlayThrough.typical_user_elo(@summaries, @user)
+      screen.dialog(Lang.t("Play through this position"), pointerof(@play_through_open),
+        Lang.t("Play out from this position against an opponent of the chosen level. It answers fresh, not with the game's script.")) do
+        screen.text(Lang.t("In the game you played %{san}.", san: current.played_san), size: 12)
+        screen.segmented("play-through-start", @play_through_starts_labels,
+          pointerof(@play_through_start_index), full_width: true)
+        screen.text(Lang.t("Opponent strength"), size: 12, color: screen.token_color(LibCui::Token::TextSecondary))
+        screen.row(gap: 6, wrap: true) do
+          @play_through_strengths.each_with_index do |option, option_index|
+            variant = option_index == @play_through_strength_index ? LibCui::ButtonVariant::Primary : LibCui::ButtonVariant::Secondary
+            if screen.button(option.label(real_elo, typical_elo), variant: variant)
+              @play_through_strength_index = option_index
+            end
+          end
+        end
+        if selected = @play_through_strengths[@play_through_strength_index]?
+          screen.text(selected.full_label(real_elo, typical_elo), size: 12,
+            color: screen.token_color(LibCui::Token::TextSecondary))
+        end
+        screen.dialog_footer do
+          screen.spacer
+          if screen.button(Lang.t("Start play-through"), variant: LibCui::ButtonVariant::Primary)
+            start_point = @play_through_starts[@play_through_start_index]? || PlayThrough::StartPoint::Before
+            if strength = @play_through_strengths[@play_through_strength_index]?
+              request_play_through(start_point, strength)
+            end
+          end
+        end
       end
     end
 
