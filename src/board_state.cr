@@ -22,6 +22,8 @@ module Chessclub
     getter last_mover : Side?
     getter last_move : Move?
     getter last_move_san : String?
+    # FEN right before `last_move` was played (nil at the start position).
+    getter previous_fen : String?
     # Half-move number along the active line (branch.ply on a branch).
     getter ply : Int32
     # Total half-moves recorded on the active line.
@@ -48,7 +50,7 @@ module Chessclub
 
     private def initialize(@fen : String, @position_key : String, @position : Position,
                            @side_to_move : Side, @last_mover : Side?, @last_move : Move?,
-                           @last_move_san : String?, @ply : Int32, @line_size : Int32,
+                           @last_move_san : String?, @previous_fen : String?, @ply : Int32, @line_size : Int32,
                            @in_branch : Bool, @branch_start_ply : Int32?, @game_ply : Int32,
                            @move_number : Int32, @move_total : Int32,
                            @line_moves : Array(String),
@@ -82,6 +84,7 @@ module Chessclub
       last_mover : Side? = nil
       last_move : Move? = nil
       last_san : String? = nil
+      previous_fen : String? = nil
 
       # On a branch the fork is branch_at on the game line, independent of
       # where the main game cursor currently sits; never clamp to game.ply.
@@ -96,7 +99,9 @@ module Chessclub
           break unless move
           side_before = position.side_to_move
           san = San.of(position, move)
+          move_before_fen = position.fen
           break unless position.play(move)
+          previous_fen = move_before_fen
 
           played += 1
           last_mover = side_before
@@ -141,7 +146,7 @@ module Chessclub
       fen = position.fen
       new(fen: fen, position_key: position_key(fen), position: position,
         side_to_move: position.side_to_move, last_mover: last_mover, last_move: last_move,
-        last_move_san: last_san, ply: ply, line_size: line_size, in_branch: in_branch,
+        last_move_san: last_san, previous_fen: previous_fen, ply: ply, line_size: line_size, in_branch: in_branch,
         branch_start_ply: branch_start, game_ply: in_branch ? base_ply : game.ply,
         move_number: fullmove_at(line_white_first, line_start_fullmove, ply),
         move_total: fullmove_at(line_white_first, line_start_fullmove, line_size),

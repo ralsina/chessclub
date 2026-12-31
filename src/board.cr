@@ -109,10 +109,12 @@ module Chessclub
     # How long a move takes to glide across the board, in seconds.
     FLIGHT_DURATION = 0.16
     # What asks CUI for frames while a piece is in flight.
-    MOTION_ID = "chessclub.board.motion"
-    PLAIN     = LibCui::Color.new(r: 255_u8, g: 255_u8, b: 255_u8, a: 255_u8)
-    HINT      = LibCui::Color.new(r: 90_u8, g: 190_u8, b: 90_u8, a: 150_u8)
-    TIP       = LibCui::Color.new(r: 90_u8, g: 190_u8, b: 90_u8, a: 210_u8)
+    MOTION_ID  = "chessclub.board.motion"
+    PLAIN      = LibCui::Color.new(r: 255_u8, g: 255_u8, b: 255_u8, a: 255_u8)
+    HINT       = LibCui::Color.new(r: 90_u8, g: 190_u8, b: 90_u8, a: 150_u8)
+    TIP        = LibCui::Color.new(r: 90_u8, g: 190_u8, b: 90_u8, a: 210_u8)
+    THREAT     = LibCui::Color.new(r: 235_u8, g: 145_u8, b: 40_u8, a: 155_u8)
+    THREAT_TIP = LibCui::Color.new(r: 235_u8, g: 145_u8, b: 40_u8, a: 220_u8)
 
     START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR"
 
@@ -160,9 +162,12 @@ module Chessclub
     # by whoever keeps the board longer (the window): a board lives one
     # frame, and a texture uploaded per frame leaks until the driver
     # refuses new ones. Capped: the oldest arrow is destroyed when the
-    # cache outgrows its dozen.
-    ARROW_CACHE_MAX = 12
-    property arrow_cache = Hash(Tuple(Square, Square, Int32), LibCui::Texture).new
+    # cache outgrows its budget. Key includes color so green best-move
+    # and orange threat arrows never share textures.
+    ARROW_CACHE_MAX = 32
+    property arrow_cache = Hash(Tuple(Square, Square, Int32, UInt32), LibCui::Texture).new
+    # Orange arrows from attacking piece to threatened enemy piece.
+    property threat_arrows : Array(Tuple(Square, Square)) = [] of Tuple(Square, Square)
 
     def initialize(fen : String = START)
       reset(fen)
@@ -299,8 +304,11 @@ module Chessclub
       end
       draw_piece(ui, flying.piece, mover_area) if flying && mover_area
 
+      threat_arrows.each do |pair|
+        draw_arrow(ui, cell * 8, left, top, pair[0], pair[1], THREAT, THREAT_TIP)
+      end
       if pointed = hint
-        draw_arrow(ui, cell * 8, left, top, pointed[0], pointed[1])
+        draw_arrow(ui, cell * 8, left, top, pointed[0], pointed[1], HINT, TIP)
       end
     end
 
@@ -443,16 +451,17 @@ module Chessclub
     # buckets (as the piece textures are), and drawn over the squares in
     # one call. A chain of translucent squares looked like a staircase.
     private def draw_arrow(ui : Pointer(Void), board : Float32, left : Float32, top : Float32,
-                           from : Square, to : Square) : Nil
+                           from : Square, to : Square, shaft : LibCui::Color = HINT,
+                           tip : LibCui::Color = TIP) : Nil
       return if from == to
 
       bucket = ((board / 16.0).ceil.to_i * 16).clamp(16, 1024)
-      key = {from, to, bucket}
-      cache = @arrow_cache || return
+      key = {from, to, bucket, color_code(shaft)}
+      cache = @arrow_cache
 
       texture = cache[key]?
       unless texture
-        texture = LibCui.image_create(ui, bucket, bucket, render_arrow(bucket, from, to))
+        texture = LibCui.image_create(ui, bucket, bucket, render_arrow(bucket, from, to, shaft, tip))
         cache[key] = texture
         while cache.size > ARROW_CACHE_MAX
           oldest = cache.first_key
@@ -471,7 +480,12 @@ module Chessclub
     # little past the middle of `to`. Anti-aliasing is arithmetic — the
     # distance to the shaft's line and to the head's edges — so the
     # edges come out smooth at any board size.
-    private def render_arrow(size : Int32, from : Square, to : Square) : Bytes
+    private def color_code(color : LibCui::Color) : UInt32
+      (color.r.to_u32 << 24) | (color.g.to_u32 << 16) | (color.b.to_u32 << 8) | color.a.to_u32
+    end
+
+    private def render_arrow(size : Int32, from : Square, to : Square,
+                             shaft : LibCui::Color = HINT, tip : LibCui::Color = TIP) : Bytes
       pixels = Bytes.new(size * size * 4)
       cell = size / 8.0
       origin = square_area(from, cell.to_f32, 0.0_f32, 0.0_f32)
@@ -527,11 +541,11 @@ module Chessclub
                    ((head_len - s) / feather).clamp(0.0, 1.0) *
                    (taper - v.abs + feather * 0.5).clamp(0.0, 1.0)
 
-          a = a_head * TIP.a + a_shaft * (1.0 - a_head) * HINT.a
+          a = a_head * tip.a + a_shaft * (1.0 - a_head) * shaft.a
           index = (y * size + x) * 4
-          pixels[index] = HINT.r
-          pixels[index + 1] = HINT.g
-          pixels[index + 2] = HINT.b
+          pixels[index] = shaft.r
+          pixels[index + 1] = shaft.g
+          pixels[index + 2] = shaft.b
           pixels[index + 3] = a.round.to_u8
           x += 1
         end

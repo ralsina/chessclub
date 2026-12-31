@@ -21,6 +21,7 @@ require "./trends_screen"
 require "./preheat"
 require "./practice"
 require "./puzzles"
+require "./threats"
 require "./picker"
 require "./eval_graph"
 require "./key_moments"
@@ -897,7 +898,8 @@ module Chessclub
     # The evaluation picture under the moves, on a wide window.
     @graph = EvalGraph.new
     # The hint arrows' texture cache outlives the per-frame Board.
-    @arrow_cache = Hash(Tuple(Square, Square, Int32), LibCui::Texture).new
+    @arrow_cache = Hash(Tuple(Square, Square, Int32, UInt32), LibCui::Texture).new
+    @threat_cache : Hash(String, Array(Tuple(Square, Square))) = {} of String => Array(Tuple(Square, Square))
     # The opening, when the headers are silent and the explorer knows.
     @openings : Openings::Lookup
     @opening_label : String? = nil
@@ -1729,12 +1731,26 @@ module Chessclub
         # never an alternative evaluated before the last move was played.
         board.hint = {best_here.from, best_here.to}
       end
+      board.threat_arrows = review_threat_arrows(state)
       area = board.draw(screen, @layout.board)
       area
     end
 
     private def review_hint_move(state : BoardState) : Move?
       @verdicts[state.ply]?.try(&.best)
+    end
+
+    private def review_threat_arrows(state : BoardState) : Array(Tuple(Square, Square))
+      before_fen = state.previous_fen || return [] of Tuple(Square, Square)
+      move = state.last_move || return [] of Tuple(Square, Square)
+      if cached = @threat_cache[state.fen]?
+        return cached
+      end
+
+      made = Threats.created(Position.new(before_fen), move)
+      @threat_cache.clear if @threat_cache.size >= 128
+      @threat_cache[state.fen] = made
+      made
     end
 
     # A click on the board: on a piece of the side to move, it selects it
